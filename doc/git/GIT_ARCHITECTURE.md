@@ -509,3 +509,25 @@ only legitimate git-facing operations are:
 | `admin/test-git-php.php` | 20-step git-mechanics test (no core bootstrap) |
 | `admin/test-git-doctis.php` | Mapping-layer integration test: entity, resolution, templates, register, collisions, dangling paths, adoption, relocation |
 | `admin/tools/git-serve.conf` | Apache config for Smart HTTP routing (nginx installs use the `/git/` location in their site file) |
+
+
+## Managed submodule composition
+
+Separate child repositories are composed in the parent content repository by
+`repository_submodule_api.php`. It aggregates all cross-store project links,
+deduplicates shared stores, and commits `.gitmodules` plus mode-160000 gitlinks.
+Same-store links need no submodule. Checkout paths remain stable after rename;
+credential-free relative URLs resolve by immutable repository ID at `/git/`.
+
+Hierarchy/storage operations and Smart HTTP pushes reconcile the list. Existing
+pins advance only through the owning manager's explicit refresh action.
+Reconciliation uses temporary indexes, bottom-up graph traversal, repository
+cycle/collision checks, and compare-and-swap branch updates. It preserves manual
+submodules and server worktrees. Database changes can outlive a failed Git
+update; Manage Project shows current/pending/blocked status and provides retry.
+
+Child pins have protected `refs/doctis/submodules/r<PARENT-ID>/<SHA>` retention
+refs, separate from approval. Back up all referenced stores. Parent releases
+retain their recorded composition; current archive/publication remains
+non-recursive and LFS release availability is not guaranteed. See
+[the operator workflow and limits](PROJECT_REPOSITORY_LINKAGE_PLAN.md#10-managed-submodule-implementation--29-november-2026).

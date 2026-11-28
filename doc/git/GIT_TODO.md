@@ -21,7 +21,8 @@ Status: ☐ todo · ◐ in progress · ⊘ explicitly deferred · ☑ done
 ## Project hierarchy, repository associations and workspaces — ◐ in progress
 
 **Raised 2026-11-26; storage associations implemented in the working tree
-2026-11-28. Submodule automation and recursive export remain deferred.**
+2026-11-28; submodule automation implemented in the working tree
+2026-11-29. Recursive package export remains deferred.**
 Full proposal, migration requirements, acceptance scenarios and the related
 submodule/workspace options are recorded in
 [Project hierarchy and repository linkage](PROJECT_REPOSITORY_LINKAGE_PLAN.md).
@@ -40,14 +41,15 @@ submodule/workspace options are recorded in
   a project in the hierarchy. Preserve recorded versions, Drafts, history,
   approved refs, paths and LFS objects; the current individual-file move is
   not a complete project migration.
-- ☐ Explore the owner's preferred direction: Doctis automatically maintains
+- ☑ Implement the owner's preferred direction: Doctis automatically maintains
   `.gitmodules` and the corresponding committed gitlinks in parent repositories
   for subprojects using separate stores. Define relationship-change triggers,
   child-version refresh policy, shared-repository deduplication, recursive
   topology, editing workflow and archive/publication behaviour. A clone script
   or dedicated workspace repository remains an alternative, not the requested
-  primary workflow. Keep this independent of the storage-association fix.
-- ☐ Consider recursive submodule commit selection as a product-release
+  primary workflow. See the plan's implementation notes (§10): immediate list
+  reconciliation, explicit reference refresh, stable paths and retention refs.
+- ☑ Support recursive submodule commit selection as a product-release
   baseline. Retain the existing distinction: development/review/approval
   establishes a releasable state; a Doctis release record references the
   selected state. Recording a release neither grants approval nor means an

@@ -47,7 +47,15 @@ function repository_association_with_lock( callable $p_action ) {
 	project_clear_cache();
 	project_hierarchy_clear_cache();
 	try {
-		return $p_action();
+		$t_result = $p_action();
+		# Git follows committed DB state. A failed Git update must not pretend
+		# the already saved hierarchy was rolled back; status offers retry.
+		try {
+			repository_submodule_drain();
+		} catch( \Throwable $t_error ) {
+			error_log( 'Doctis submodule reconciliation pending: ' . $t_error->getMessage() );
+		}
+		return $t_result;
 	} finally {
 		$g_repository_association_lock_depth = 0;
 		db_param_push();
@@ -315,6 +323,7 @@ function repository_association_use_storage( int $p_project_id, bool $p_create =
 		if( !repository_association_used( $p_project_id ) ) {
 			config_set( 'repository_storage_used', ON, ALL_USERS, $p_project_id );
 		}
+		repository_submodule_schedule();
 		return $t_repo;
 	} );
 }

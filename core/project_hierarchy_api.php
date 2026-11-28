@@ -91,6 +91,7 @@ function project_hierarchy_add( $p_child_id, $p_parent_id, $p_inherit_parent = t
 							VALUES
 							( ' . db_param() . ', ' . db_param() . ', ' . db_param() . ' )';
 		db_query( $t_query, array( $p_child_id, $p_parent_id, $p_inherit_parent ) );
+		repository_submodule_schedule();
 
 		project_hierarchy_clear_cache();
 
@@ -131,6 +132,7 @@ function project_hierarchy_remove( $p_child_id, $p_parent_id ) {
 							AND parent_id = ' . db_param();
 
 		db_query( $t_query, array( $p_child_id, $p_parent_id ) );
+		repository_submodule_schedule();
 
 		project_hierarchy_clear_cache();
 
@@ -152,6 +154,7 @@ function project_hierarchy_remove_all( $p_project_id ) {
 							  OR parent_id = ' . db_param();
 
 		db_query( $t_query, array( $p_project_id, $p_project_id ) );
+		repository_submodule_schedule();
 
 		project_hierarchy_clear_cache();
 

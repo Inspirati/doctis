@@ -827,8 +827,9 @@ function dwg_project_repo_rename( int $p_project_id ): void {
  * discards any orphan commit left by a previously failed store (a store whose
  * push failed never created a DB row, so nothing recorded is lost).
  *
- * A worktree with no commits yet (unborn branch, empty repo) is left
- * untouched.  Failures are silent: the subsequent commit/push surfaces any
+ * Fetch even for an unborn local branch: the bare repository may now have
+ * its first composition commit. A genuinely empty remote remains untouched.
+ * Failures are silent: the subsequent commit/push surfaces any
  * real problem with full error context.
  *
  * @param string $p_worktree  Absolute path to the working tree.
@@ -836,7 +837,7 @@ function dwg_project_repo_rename( int $p_project_id ): void {
  */
 function dwg_git_worktree_sync( string $p_worktree ): void {
 	$t_branch = trim( (string)shell_exec(
-		'git -C ' . escapeshellarg( $p_worktree ) . ' rev-parse --abbrev-ref HEAD 2>/dev/null'
+		'git -C ' . escapeshellarg( $p_worktree ) . ' symbolic-ref --quiet --short HEAD 2>/dev/null'
 	) );
 	if( $t_branch === '' || $t_branch === 'HEAD' ) {
 		return;

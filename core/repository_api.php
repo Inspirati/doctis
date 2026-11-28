@@ -55,6 +55,7 @@ require_api( 'project_hierarchy_api.php' );
 require_api( 'access_api.php' );
 require_api( 'utility_api.php' );
 require_api( 'repository_association_api.php' );
+require_api( 'repository_submodule_api.php' );
 
 use Mantis\Exceptions\ServiceException;
 use Mantis\Exceptions\ClientException;
@@ -232,6 +233,7 @@ function repository_association_write( int $p_project_id, int $p_repository_id )
 			'old_repository_id' => $t_previous, 'repository_id' => $p_repository_id );
 		config_set( 'repository_association_history', $t_audit, ALL_USERS, $p_project_id );
 	} );
+	repository_submodule_schedule();
 }
 
 /**
@@ -914,6 +916,12 @@ function repository_remove_locked( int $p_repository_id, bool $p_force = false )
 	}
 
 	if( !$p_force ) {
+		$t_bare = repository_bare_path( $p_repository_id );
+		if( is_dir( $t_bare ) && trim( repository_submodule_git( $t_bare,
+			array( 'for-each-ref', '--format=%(refname)', 'refs/doctis/submodules/' ) ) ) !== '' ) {
+			$t_result['refused'] = 'retained by historical submodule compositions; forced deletion breaks those checkouts';
+			return $t_result;
+		}
 		# A link row to a project that no longer exists is garbage, not use:
 		# project_delete() leaves those behind as well, and counting them
 		# would make a dead repository permanently unremovable.

@@ -211,7 +211,8 @@ function git_http_handle_request() {
 	}
 
 	# --- Proxy to git-http-backend (canonical repo name) ---
-	git_http_proxy_backend( '/' . $t_canonical . '.git/' . $t_endpoint, user_get_username( $t_user_id ) );
+	git_http_proxy_backend( '/' . $t_canonical . '.git/' . $t_endpoint, user_get_username( $t_user_id ),
+		$t_is_write && $_SERVER['REQUEST_METHOD'] === 'POST' ? (int)$t_user_id : 0 );
 }
 
 /**
@@ -222,7 +223,7 @@ function git_http_handle_request() {
  * @param string $p_username   Authenticated username (for REMOTE_USER / logging).
  * @return void
  */
-function git_http_proxy_backend( $p_path_info, $p_username ) {
+function git_http_proxy_backend( $p_path_info, $p_username, int $p_composition_actor = 0 ) {
 	$t_backend = config_get_global( 'git_http_backend' );
 	if( !is_executable( $t_backend ) ) {
 		git_http_fail( 500, 'git-http-backend is not available.' );
@@ -267,6 +268,21 @@ function git_http_proxy_backend( $p_path_info, $p_username ) {
 	$t_stderr = stream_get_contents( $t_pipes[2] );
 	fclose( $t_pipes[2] );
 	proc_close( $t_proc );
+	# A first push may make a previously empty child usable. Reconcile the
+	# list only; never advance an existing parent pin on an ordinary push.
+	# Diagnostics stay in the application log, outside the Git wire response.
+	if( $p_composition_actor > 0 ) {
+		$GLOBALS['g_repository_submodule_actor'] = $p_composition_actor;
+		try {
+			repository_association_with_lock( static function(): void {
+				repository_submodule_schedule();
+			} );
+		} catch( \Throwable $t_error ) {
+			error_log( 'Doctis submodule reconciliation pending after push: ' . $t_error->getMessage() );
+		} finally {
+			unset( $GLOBALS['g_repository_submodule_actor'] );
+		}
+	}
 
 	# Discard any buffering so binary output is not mangled.
 	while( ob_get_level() > 0 ) {

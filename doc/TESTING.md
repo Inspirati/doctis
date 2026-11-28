@@ -1013,3 +1013,40 @@ cd /var/www/html/doctis && sudo -u www-data vendor/bin/phpunit --testsuite manti
 
 All must be green (or, for step 4, produce the expected Draft/On-Record
 divergence) before considering the change verified.
+
+
+### Managed submodules
+
+`RepositorySubmoduleTest` uses disposable project/repository rows and temporary
+Git stores. Run it with the isolated database setup above; it must not use an
+operational dataset. It covers recursive checkout, pinned versus explicitly
+refreshed commits, shared-store relationships, unlinking, empty children,
+repository cycles, manual entries, collision refusal, rename stability, an
+actual racing parent ref update, exact reviewed selections, database rollback,
+retention repair/source-history garbage collection, and real document upload
+after a first composition commit. It does not send mail.
+
+For browser evaluation, use the owning project's Repository panel → Review
+submodules / refresh references. Verify CSRF and owner-manager access checks,
+stale-preview refusal, and Smart HTTP first-push reconciliation. Ordinary child
+pushes must not advance established parent pins. Native filesystem cloning
+needs sibling `repo-r<ID>.git` aliases for the generated relative URLs; production
+uses the existing Git gateway's immutable-ID routing.
+
+
+Verified on 29 November 2026 in the working clone with an isolated, freshly
+installed database (83 schema steps), disabled mail and temporary Git/LFS stores:
+
+- Core PHPUnit: **563 tests, 2,181 assertions, one existing skip**. This includes
+  **13 submodule cases / 77 assertions**.
+- Git/document mapping: **231 passed, zero failures**.
+- Git mechanics, with temporary storage roots: **20 / 20 passed**.
+- Localhost HTTP and Git gateway: **15 checks passed**, covering owner-manager
+  controls, shared-project/developer denial, CSRF, stale previews, explicit
+  refresh versus retry, Hindi rendering, first and subsequent pushes, recursive
+  HTTP clone with relative URLs, and no queued mail.
+
+The temporary PHP server, database/account, configuration/bootstrap and dependency
+links were removed after testing. Operational VM and remote application code,
+databases and Git stores were not modified. Target-server deployment and its
+credential-helper configuration remain to be evaluated separately.

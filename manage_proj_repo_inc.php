@@ -180,6 +180,16 @@ $t_repo_can_split = !$t_repo_own && $t_repo_doc_count === 0 && !$t_repo_used;
 						<br /><span class="small"><?php echo lang_get( 'project_repository_releases_help' ) ?></span>
 					</td>
 				</tr>
+				<tr>
+					<th class="category"><?php echo lang_get( 'repository_submodules' ) ?></th>
+					<td><p class="small"><?php echo lang_get( 'repository_submodules_help' ) ?></p>
+<?php if( $t_repo_id > 0 && $t_repo_own ): ?>
+<?php $t_composition = repository_submodule_report()[$t_repo_id]; ?>
+						<strong><?php echo lang_get( 'repository_submodules_' . $t_composition['state'] ) ?></strong>
+						<a href="manage_repo_submodules_page.php?project_id=<?php echo (int)$f_project_id ?>"><?php echo lang_get( 'repository_submodules_manage' ) ?></a>
+<?php endif; ?>
+					</td>
+				</tr>
 
 				<tr>
 					<th class="category"><?php echo lang_get( 'project_repository_separate' ) ?></th>
