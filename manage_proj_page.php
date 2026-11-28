@@ -248,7 +248,7 @@ print_manage_menu( 'manage_proj_page.php' );
 					# what makes a project a document-control or a source one.
 					# An inherited repository is shown in italics, as the owner is.
 					$t_repo_id   = repository_id_for_project( $t_project_id );
-					$t_repo_own  = repository_id_linked_to_project( $t_project_id ) === $t_repo_id;
+					$t_repo_own  = repository_project_owns( (int)$t_project_id, $t_repo_id );
 					$t_policy    = $t_repo_id > 0 ? repository_push_policy( $t_repo_id ) : '';
 					$t_releases  = file_dwg_source_release_enabled( $t_project_id );
 					if( $t_repo_id === 0 ) {

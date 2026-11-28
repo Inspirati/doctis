@@ -18,6 +18,53 @@ document number, URL, and Doctis identity are settled.
 
 Status: ☐ todo · ◐ in progress · ⊘ explicitly deferred · ☑ done
 
+## Project hierarchy, repository associations and workspaces — ◐ in progress
+
+**Raised 2026-11-26; storage associations implemented in the working tree
+2026-11-28. Submodule automation and recursive export remain deferred.**
+Full proposal, migration requirements, acceptance scenarios and the related
+submodule/workspace options are recorded in
+[Project hierarchy and repository linkage](PROJECT_REPOSITORY_LINKAGE_PLAN.md).
+
+- ☑ Implement persistent project-to-repository associations established when
+  Git storage is first used. Adding/unlinking parents must then preserve the
+  selected repository, including when it belongs to a different project family.
+- ☑ Separate repository ownership from an explicit association with a shared
+  repository throughout the UI, resolver, repository membership and lifecycle
+  code. Initialise existing associations from verified storage evidence;
+  multiple-parent ambiguity is reported rather than guessed. Manage Project
+  offers explicit selection; administrators can preview/apply verified legacy
+  associations through **Review Storage Associations**. See the plan's
+  [implementation and rollout notes](PROJECT_REPOSITORY_LINKAGE_PLAN.md#9-storage-association-implementation-and-rollout).
+- ☐ Define a deliberate repository migration operation, separately from moving
+  a project in the hierarchy. Preserve recorded versions, Drafts, history,
+  approved refs, paths and LFS objects; the current individual-file move is
+  not a complete project migration.
+- ☐ Explore the owner's preferred direction: Doctis automatically maintains
+  `.gitmodules` and the corresponding committed gitlinks in parent repositories
+  for subprojects using separate stores. Define relationship-change triggers,
+  child-version refresh policy, shared-repository deduplication, recursive
+  topology, editing workflow and archive/publication behaviour. A clone script
+  or dedicated workspace repository remains an alternative, not the requested
+  primary workflow. Keep this independent of the storage-association fix.
+- ☐ Consider recursive submodule commit selection as a product-release
+  baseline. Retain the existing distinction: development/review/approval
+  establishes a releasable state; a Doctis release record references the
+  selected state. Recording a release neither grants approval nor means an
+  approval automatically creates a release.
+- ☐ Future package export should offer **single repository** or **recursive**
+  content, using recorded child commits rather than current branch heads.
+  Detailed functionality requirements and implementation remain deferred.
+- ☑ Document the present limit: Doctis does not guarantee controlled LFS
+  payload availability, retention and inclusion for a release. Existing source
+  archives contain LFS pointers; ordinary LFS storage and primary-file downloads
+  are supported. A complete LFS-aware release package is separate future work.
+
+The earlier rejection of submodules for source-release packaging remains
+recorded in [Source repositories §1.2](SOURCE_REPOSITORIES.md). The new
+proposal considers developer workspaces and recursive release baselines;
+it does not assume the current release archive includes their contents.
+
 ## Remote backup and recovery
 
 Database and Git/LFS restore through Doctis was rehearsed successfully on the

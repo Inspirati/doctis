@@ -2088,6 +2088,11 @@ function file_dwg_primary_path_in_use( int $p_dwg_id, int $p_project_id, string 
  * @throws ServiceException when the project has no repository on disk.
  */
 function file_dwg_primary_register( int $p_dwg_id, int $p_user_id, string $p_git_path, string $p_sha = '', string $p_description = '', bool $p_pin = true, string $p_file_type = '', array $p_options = array() ): array {
+	return repository_association_with_lock( static fn() => file_dwg_primary_register_locked( $p_dwg_id, $p_user_id, $p_git_path, $p_sha, $p_description, $p_pin, $p_file_type, $p_options ) );
+}
+
+/** @internal Called with the repository association lock held. */
+function file_dwg_primary_register_locked( int $p_dwg_id, int $p_user_id, string $p_git_path, string $p_sha = '', string $p_description = '', bool $p_pin = true, string $p_file_type = '', array $p_options = array() ): array {
 	$t_project_id = (int)dwg_get_field( $p_dwg_id, 'project_id' );
 	$t_previous = file_dwg_primary_get( $p_dwg_id );
 
@@ -2217,6 +2222,8 @@ function file_dwg_primary_register( int $p_dwg_id, int $p_user_id, string $p_git
 			: ( file_dwg_get_content_type_override( $t_filename ) ?: 'application/octet-stream' );
 	}
 
+	repository_association_use_storage( $t_project_id );
+
 	db_param_push();
 	db_query( 'DELETE FROM {dwg_primary_file} WHERE dwg_id=' . db_param(), array( $p_dwg_id ) );
 	db_param_push();
@@ -2265,10 +2272,16 @@ function file_dwg_primary_register( int $p_dwg_id, int $p_user_id, string $p_git
 		'filename' => $t_filename,
 		'filesize' => $t_filesize,
 	);
+
 }
 
 /** Stage a replacement without changing the On Record file or reference. */
 function file_dwg_primary_draft_register( int $p_dwg_id, int $p_user_id, string $p_git_path, string $p_sha, string $p_description = '', string $p_file_type = '' ): array {
+	return repository_association_with_lock( static fn() => file_dwg_primary_draft_register_locked( $p_dwg_id, $p_user_id, $p_git_path, $p_sha, $p_description, $p_file_type ) );
+}
+
+/** @internal Called with the repository association lock held. */
+function file_dwg_primary_draft_register_locked( int $p_dwg_id, int $p_user_id, string $p_git_path, string $p_sha, string $p_description = '', string $p_file_type = '' ): array {
 	$t_previous = file_dwg_primary_draft_get( $p_dwg_id );
 	$t_project_id = (int)dwg_get_field( $p_dwg_id, 'project_id' );
 	$t_bare = dwg_project_bare_repo_path( $t_project_id );
@@ -2309,6 +2322,8 @@ function file_dwg_primary_draft_register( int $p_dwg_id, int $p_user_id, string 
 		$t_filename = basename( $t_git_path );
 		$t_file_type = $p_file_type !== '' ? $p_file_type : ( file_dwg_get_content_type_override( $t_filename ) ?: 'application/octet-stream' );
 	}
+	repository_association_use_storage( $t_project_id );
+
 	db_param_push();
 	db_query( 'DELETE FROM {dwg_primary_draft} WHERE dwg_id=' . db_param(), array( $p_dwg_id ) );
 	db_param_push();
@@ -2326,6 +2341,7 @@ function file_dwg_primary_draft_register( int $p_dwg_id, int $p_user_id, string 
 		file_dwg_primary_history_value( array( 'git_sha' => $t_sha, 'filename' => $t_filename ) ), $p_user_id );
 	return array( 'git_sha' => $t_sha, 'git_path' => $t_git_path,
 		'filename' => $t_filename, 'filesize' => (int)$t_size_str );
+
 }
 
 /**
@@ -2350,6 +2366,11 @@ function file_dwg_primary_draft_register( int $p_dwg_id, int $p_user_id, string 
  * @return array{git_sha: string, git_path: string, filename: string, filesize: int}
  */
 function file_dwg_primary_add( $p_dwg_id, $p_user_id, $p_tmp_file, $p_filename, $p_filesize, $p_file_type, $p_description = '', $p_git_path = '' ) {
+	return repository_association_with_lock( static fn() => file_dwg_primary_add_locked( $p_dwg_id, $p_user_id, $p_tmp_file, $p_filename, $p_filesize, $p_file_type, $p_description, $p_git_path ) );
+}
+
+/** @internal Called with the repository association lock held. */
+function file_dwg_primary_add_locked( $p_dwg_id, $p_user_id, $p_tmp_file, $p_filename, $p_filesize, $p_file_type, $p_description = '', $p_git_path = '' ) {
 	$t_project_id = (int)dwg_get_field( $p_dwg_id, 'project_id' );
 	$t_backend    = file_dwg_get_storage_backend();
 
@@ -2388,6 +2409,8 @@ function file_dwg_primary_add( $p_dwg_id, $p_user_id, $p_tmp_file, $p_filename, 
 	} else {
 		$t_git_path = file_dwg_primary_build_path( (int)$p_dwg_id, $p_filename );
 	}
+
+	repository_id_for_project_or_create( $t_project_id );
 
 	# Fail before touching git when the path is taken by another document.
 	$t_holder = file_dwg_primary_path_in_use( (int)$p_dwg_id, $t_project_id, $t_git_path );
@@ -2438,6 +2461,7 @@ function file_dwg_primary_add( $p_dwg_id, $p_user_id, $p_tmp_file, $p_filename, 
 		(int)$p_dwg_id, (int)$p_user_id, $t_git_path, $t_git_sha, $p_description,
 		/* pin */ true, $p_file_type
 	);
+
 }
 
 /**
@@ -3135,7 +3159,7 @@ function file_dwg_git_touch( int $p_dwg_id, int $p_user_id ): void {
 	}
 
 	$t_project_id = dwg_get_field( $p_dwg_id, 'project_id' );
-	$t_repo_id    = repository_id_for_project_or_create( (int)$t_project_id );
+	$t_repo_id    = repository_association_use_storage( (int)$t_project_id, true );
 	$t_paths      = repository_ensure_on_disk( $t_repo_id );
 	$t_worktree   = $t_paths['worktree'];
 

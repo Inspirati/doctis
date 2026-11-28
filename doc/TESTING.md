@@ -43,6 +43,34 @@ turn email notifications off before tests that queue mail in bulk.
 
 ## 2. PHPUnit (`tests/`)
 
+For persistent project storage, run `RepositoryAssociationTest` with
+`RepositoryBrowserTest` and `ProjectOwnerTest` against an isolated database.
+The association suite uses temporary Git/LFS stores and disposable records. It
+covers reparenting, first upload, registration of existing files/trees, Drafts,
+historical commits, shared-store ownership, membership/collision scope, legacy
+backfill, missing objects, copied stores requiring explicit selection, rollback,
+two-process first use, failed-write retry and registered LFS payload availability.
+Also run `admin/test-git-doctis.php` and the Git mechanics script against a
+disposable target after inspecting their storage paths.
+
+HTTP checks must cover owned/shared/prospective labels, explicit-assignment
+confirmation, stale forms, CSRF rejection, policy controls limited to the owner,
+administrator-only backfill preview/apply, ordinary-user denial and Hindi text.
+Viewing or cloning must not create associations. Existing-data rollout is in
+[Project repository linkage](git/PROJECT_REPOSITORY_LINKAGE_PLAN.md#9-storage-association-implementation-and-rollout).
+The code reuses the existing association/config tables; no schema rebuild or
+incremental DDL script is needed.
+
+Verified on PHP 8.4, 28 November 2026: **550 core tests / 2,104 assertions**, with
+one existing skip. This includes 16 association cases; Git mapping passed
+**231 checks** and Git mechanics **20 checks** (the latter with its fixture
+paths redirected under `/tmp` and identity set only for the test process).
+There were **27 HTTP/state checks** and **two Hindi rendering checks**, covering
+assignment/creation confirmation, genuinely stale previews, CSRF and access
+denial, owner-only policy controls and backfill application. Mail remained
+disabled with an empty test queue. No operational code or mappings were deployed
+or changed; the VM's existing data received a read-only association preflight.
+
 The GitHub Actions matrix requires PHP 8.2, 8.3 and 8.4, with PHP 8.5 as
 an experimental job. PHP 8.2 is the minimum supported runtime, enforced by
 both Composer and the application bootstrap. PHP 7.4, 8.0 and 8.1 are not

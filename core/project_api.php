@@ -196,6 +196,9 @@ function project_cache_all() {
  * @return void
  */
 function project_clear_cache( $p_project_id = null ) {
+	if( function_exists( 'repository_association_clear_cache' ) ) {
+		repository_association_clear_cache();
+	}
 	global $g_cache_project, $g_cache_project_missing, $g_cache_project_all;
 
 	if( null === $p_project_id ) {
@@ -379,6 +382,10 @@ function project_create( $p_name, $p_description, $p_status, $p_view_state = VS_
 	$t_query->bind( 'param', $t_param );
 	$t_query->execute();
 
+	# The repository graph also includes projects without a binding yet.
+	if( function_exists( 'repository_association_clear_cache' ) ) {
+		repository_association_clear_cache();
+	}
 	# return the id of the new project
 	return db_insert_id( db_get_table( 'project' ) );
 }
@@ -468,6 +475,16 @@ function project_get_owner( $p_project_id, $p_inherited = true ) {
  * @return void
  */
 function project_delete( $p_project_id ) {
+	require_api( 'repository_api.php' );
+	repository_association_with_lock( static function() use ( $p_project_id ): void {
+		project_hierarchy_clear_cache();
+		repository_association_preserve( (int)$p_project_id );
+		project_delete_locked( $p_project_id );
+	} );
+}
+
+/** @internal Protect descendants and storage selection throughout deletion. */
+function project_delete_locked( $p_project_id ) {
 	$t_email_notifications = config_get( 'enable_email_notification' );
 
 	# temporarily disable all notifications

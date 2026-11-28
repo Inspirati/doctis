@@ -49,7 +49,7 @@ access_ensure_project_level( config_get( 'manage_project_threshold' ), $f_projec
 function manage_proj_repo_create_own(): void {
 	global $f_project_id;
 
-	if( repository_id_linked_to_project( $f_project_id ) > 0 ) {
+	if( repository_project_owns( $f_project_id, repository_id_for_project( $f_project_id ) ) ) {
 		throw new ClientException( 'Project ' . $f_project_id . ' already has its own repository',
 			ERROR_INVALID_FIELD_VALUE, array( 'project_id' ) );
 	}
@@ -70,8 +70,14 @@ function manage_proj_repo_create_own(): void {
 		lang_get( 'project_repository_create_button' )
 	);
 
-	$t_repository_id = repository_create( (string)project_get_field( $f_project_id, 'name' ), $f_project_id );
-	repository_ensure_on_disk( $t_repository_id );
+	$t_expected = gpc_get_int( 'expected_repository_id' );
+	repository_association_with_lock( static function() use ( $f_project_id, $t_expected ): void {
+		if( repository_id_linked_to_project( $f_project_id ) !== $t_expected ) {
+			throw new ClientException( lang_get( 'project_repository_review_changed' ), ERROR_INVALID_FIELD_VALUE, array( 'repository_id' ) );
+		}
+		$t_repository_id = repository_create( (string)project_get_field( $f_project_id, 'name' ), $f_project_id );
+		repository_ensure_on_disk( $t_repository_id );
+	} );
 }
 
 /**
@@ -89,7 +95,7 @@ function manage_proj_repo_save_settings(): void {
 	global $f_project_id;
 
 	$t_repo_id  = repository_id_for_project( $f_project_id );
-	$t_repo_own = $t_repo_id > 0 && repository_id_linked_to_project( $f_project_id ) === $t_repo_id;
+	$t_repo_own = repository_project_owns( $f_project_id, $t_repo_id );
 	$t_bare     = $t_repo_id > 0 ? repository_bare_path( $t_repo_id ) : '';
 
 	$f_policy = gpc_get_string( 'push_policy', '' );
@@ -110,8 +116,25 @@ function manage_proj_repo_save_settings(): void {
 
 if( $f_action === 'create' ) {
 	manage_proj_repo_create_own();
-} else {
+} else if( $f_action === 'assign' ) {
+	$f_repository_id = gpc_get_int( 'repository_id' );
+	$f_expected = gpc_get_int( 'expected_repository_id' );
+	$t_repository = repository_get_row( $f_repository_id );
+	if( !$t_repository ) {
+		throw new ClientException( lang_get( 'project_repository_select_required' ), ERROR_INVALID_FIELD_VALUE, array( 'repository_id' ) );
+	}
+	access_ensure_project_level( config_get( 'manage_project_threshold' ), (int)$t_repository['owner_project_id'] );
+	helper_ensure_confirmed( lang_get( 'project_repository_assign_confirm' ), lang_get( 'project_repository_assign' ) );
+	repository_association_with_lock( static function() use ( $f_project_id, $f_repository_id, $f_expected ): void {
+		if( repository_id_linked_to_project( $f_project_id ) !== $f_expected ) {
+			throw new ClientException( lang_get( 'project_repository_review_changed' ), ERROR_INVALID_FIELD_VALUE, array( 'repository_id' ) );
+		}
+		repository_link_project( $f_project_id, $f_repository_id );
+	} );
+} else if( $f_action === 'update' ) {
 	manage_proj_repo_save_settings();
+} else {
+	throw new ClientException( 'Unknown repository action', ERROR_INVALID_FIELD_VALUE, array( 'action' ) );
 }
 
 form_security_purge( 'manage_proj_repo_update' );

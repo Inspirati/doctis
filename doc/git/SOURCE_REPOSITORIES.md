@@ -87,12 +87,16 @@ to the right one, and the source release archive containing no documents.
 
 Both are possible, and the distinction caused real confusion, so plainly:
 
-- **By default a project tree shares one repository.** A project with no
-  `{project_repository}` row inherits by walking up to the nearest ancestor
-  that has one; with none anywhere, one is created at the **top-level**
-  project. So a sub-project is *not* separate unless it is made separate.
+- **By default a project tree can share one repository.** An unassigned project
+  has a prospective ancestor store, provided the parent relationships give an
+  unambiguous choice. First content use saves an explicit association; with
+  no store anywhere on its single-root ancestry, one is created at the
+  **top-level** project. So a sub-project is *not* separate unless made separate.
+  Once saved, its association survives additional parents and unlinking.
 - **An explicit link overrides that**, and a sub-project with its own
-  repository then becomes the inheritance root for *its own* descendants.
+  repository supplies the prospective store for its unassigned descendants.
+  Already-associated descendants retain their saved store. An explicit shared
+  association does not make the project the repository owner.
 
 Measured three levels deep:
 
@@ -116,6 +120,18 @@ the approved artefact would be silently incomplete. (Doctis also refuses to
 register one — a gitlink is `160000 commit`, which
 `file_dwg_git_object_type()` reports as neither blob nor tree.)
 
+**Design clarification, 2026-11-27:** the limitation above applies to complete
+packages from the current archive implementation. Submodules remain a candidate
+for automatically maintained developer workspaces and recursive release
+baselines. Future package export should offer single-repository or recursive
+scope, with detailed requirements deferred. Current archives also emit LFS
+pointers and do not guarantee controlled LFS payload inclusion; see
+[Git LFS release limitations](GIT_LFS.md#release-control-and-package-limitation).
+Release remains distinct from approval: the development/review/approval process
+establishes a releasable state; Doctis references a selected release without
+making release registration and approval reciprocal operations. The proposal
+is recorded in [Project repository linkage](PROJECT_REPOSITORY_LINKAGE_PLAN.md).
+
 #### What a new project defaults to, and how to change it
 
 Creating a project asks nothing about repositories, and should not: a project
@@ -125,10 +141,14 @@ asked for. So a new project starts with **no repository at all**.
 
 | | |
 |---|---|
-| At creation | no repository; `repository_id_for_project()` returns 0 |
-| First time a document file is stored | a repository is created **at the top-level project** of the tree (`repository_id_for_project_or_create()`, from `GitFileStorageBackend::ensure_project_repo()`) and the whole tree shares it |
+| At creation | no saved association; lookup may show an unambiguous prospective ancestor store, otherwise returns 0 |
+| First content upload or file/tree registration | save the selected association; create a store at the unambiguous top-level ancestor if none exists. Conflicting choices require explicit selection in Manage Project. |
+| Subsequent hierarchy changes | saved associations remain unchanged; no Git migration is implied |
 | Its push policy | **document control** — `repository_configure_bare()` seeds `doctis.pushpolicy` only when unset, so an existing repository is never silently re-imposed on |
 | Source releases | **off** — `$g_dwg_source_release_enabled` defaults OFF and is per project |
+
+For existing installations, review verified legacy associations before
+restructuring projects. See the [implementation and rollout procedure](PROJECT_REPOSITORY_LINKAGE_PLAN.md#9-storage-association-implementation-and-rollout).
 
 So the default for everything is the document-control behaviour Doctis had
 before this feature existed, and a project becomes a source project only by

@@ -21,8 +21,9 @@
  * $g_git_storage_root, the storage and clone/push unit for primary
  * documents.  Projects map to repositories through {project_repository}:
  * a project with an explicit link uses that repository; a project without
- * one inherits by walking up the project hierarchy; when no ancestor has a
- * repository either, one is created on demand at the top-level project.
+ * one may prospectively inherit from its parents. First storage use saves an
+ * explicit association, which survives all later hierarchy changes. With no
+ * repository yet, one is created on demand at an unambiguous top-level project.
  * A repository is therefore shared by a whole project tree unless a
  * sub-project is explicitly linked to a repository of its own.
  *
@@ -53,6 +54,7 @@ require_api( 'project_api.php' );
 require_api( 'project_hierarchy_api.php' );
 require_api( 'access_api.php' );
 require_api( 'utility_api.php' );
+require_api( 'repository_association_api.php' );
 
 use Mantis\Exceptions\ServiceException;
 use Mantis\Exceptions\ClientException;
@@ -154,34 +156,82 @@ function repository_slug( string $p_name ): string {
  * @return int  New repository id.
  */
 function repository_create( string $p_name, int $p_owner_project_id, string $p_adopted_from = '', string $p_default_branch = 'main' ): int {
-	db_param_push();
-	db_query(
-		'INSERT INTO {repository} ( name, slug, default_branch, owner_project_id, adopted_from, date_created )
-		 VALUES ( ' . db_param() . ', ' . db_param() . ', ' . db_param() . ', ' . db_param() . ', ' . db_param() . ', ' . db_param() . ' )',
-		array( $p_name, repository_slug( $p_name ), $p_default_branch, $p_owner_project_id, $p_adopted_from, db_now() )
-	);
-	$t_repository_id = db_insert_id( db_get_table( 'repository' ) );
-
-	repository_link_project( $p_owner_project_id, $t_repository_id );
-
-	return $t_repository_id;
+	return repository_association_with_lock( static function() use ( $p_name, $p_owner_project_id, $p_adopted_from, $p_default_branch ): int {
+		project_ensure_exists( $p_owner_project_id );
+		repository_association_preserve( $p_owner_project_id );
+		$t_existing = repository_id_linked_to_project( $p_owner_project_id );
+		if( repository_project_owns( $p_owner_project_id, $t_existing ) ) {
+			return $t_existing;
+		}
+		$t_evidence = repository_association_evidence( $p_owner_project_id );
+		if( $t_evidence['files'] || $t_evidence['commits']
+			|| repository_association_used( $p_owner_project_id ) ) {
+			throw new ClientException( lang_get( 'project_repository_change_refused' ), ERROR_INVALID_FIELD_VALUE, array( 'repository_id' ) );
+		}
+		return repository_association_transaction( static function() use ( $p_name, $p_owner_project_id, $p_adopted_from, $p_default_branch ): int {
+			db_param_push();
+			db_query(
+				'INSERT INTO {repository} ( name, slug, default_branch, owner_project_id, adopted_from, date_created )'
+				. ' VALUES ( ' . db_param() . ', ' . db_param() . ', ' . db_param() . ', ' . db_param() . ', ' . db_param() . ', ' . db_param() . ' )',
+				array( $p_name, repository_slug( $p_name ), $p_default_branch, $p_owner_project_id, $p_adopted_from, db_now() )
+			);
+			$t_id = (int)db_insert_id( db_get_table( 'repository' ) );
+			repository_association_write( $p_owner_project_id, $t_id );
+			return $t_id;
+		} );
+	} );
 }
 
 /**
- * Explicitly link a project to a repository (insert or replace the link).
- *
- * @param int $p_project_id
- * @param int $p_repository_id
- * @return void
+ * Explicit assignment. Existing content and inherited descendants are protected.
+ * No content is moved; only unused projects may change an established binding.
  */
 function repository_link_project( int $p_project_id, int $p_repository_id ): void {
+	repository_association_with_lock( static function() use ( $p_project_id, $p_repository_id ): void {
+		project_ensure_exists( $p_project_id );
+		if( repository_get_row( $p_repository_id ) === false ) {
+			throw new ClientException( 'Unknown repository', ERROR_INVALID_FIELD_VALUE, array( 'repository_id' ) );
+		}
+		if( repository_id_linked_to_project( $p_project_id ) === $p_repository_id ) {
+			return;
+		}
+		# An operator may resolve ambiguous legacy evidence explicitly, provided
+		# the chosen store really contains all recorded paths/history.
+		repository_association_preserve( $p_project_id, array( $p_project_id => $p_repository_id ) );
+		$t_current = repository_id_linked_to_project( $p_project_id );
+		$t_evidence = repository_association_evidence( $p_project_id );
+		if( $t_current !== $p_repository_id && ( $t_evidence['files'] || $t_evidence['commits']
+			|| repository_project_owns( $p_project_id, $t_current )
+			|| repository_association_used( $p_project_id ) ) ) {
+			throw new ClientException( lang_get( 'project_repository_change_refused' ), ERROR_INVALID_FIELD_VALUE, array( 'repository_id' ) );
+		}
+		repository_association_write( $p_project_id, $p_repository_id );
+	} );
+}
+
+/** Persist a validated assignment with a single atomic upsert and audit entry. */
+function repository_association_write( int $p_project_id, int $p_repository_id ): void {
+	$t_previous = repository_id_linked_to_project( $p_project_id );
+	if( $t_previous === $p_repository_id ) {
+		return;
+	}
 	db_param_push();
-	db_query( 'DELETE FROM {project_repository} WHERE project_id=' . db_param(), array( $p_project_id ) );
-	db_param_push();
-	db_query(
-		'INSERT INTO {project_repository} ( project_id, repository_id ) VALUES ( ' . db_param() . ', ' . db_param() . ' )',
-		array( $p_project_id, $p_repository_id )
-	);
+	$t_saved = db_result( db_query( 'SELECT value FROM {config} WHERE config_id=' . db_param()
+		. ' AND project_id=' . db_param() . ' AND user_id=' . db_param(),
+		array( 'repository_association_history', $p_project_id, ALL_USERS ) ) );
+	$t_audit = $t_saved === false ? array() : json_decode( $t_saved, true );
+	if( !is_array( $t_audit ) ) {
+		throw new ServiceException( 'Repository association history is invalid', ERROR_GENERIC );
+	}
+	repository_association_transaction( static function() use ( $p_project_id, $p_repository_id, $t_previous, $t_audit ): void {
+		db_param_push();
+		db_query( 'INSERT INTO {project_repository} (project_id, repository_id) VALUES (' . db_param() . ', ' . db_param() . ')'
+			. ' ON DUPLICATE KEY UPDATE repository_id=' . db_param(), array( $p_project_id, $p_repository_id, $p_repository_id ) );
+		repository_association_clear_cache();
+		$t_audit[] = array( 'time' => time(), 'user_id' => auth_is_user_authenticated() ? auth_get_current_user_id() : 0,
+			'old_repository_id' => $t_previous, 'repository_id' => $p_repository_id );
+		config_set( 'repository_association_history', $t_audit, ALL_USERS, $p_project_id );
+	} );
 }
 
 /**
@@ -205,89 +255,48 @@ function repository_id_linked_to_project( int $p_project_id ): int {
 # =============================================================================
 
 /**
- * Resolve the repository a project's documents live in: the project's own
- * explicit link if present, else the nearest linked ancestor's.
- * Returns 0 when neither the project nor any ancestor has a repository.
+ * Resolve saved storage, otherwise the unique prospective ancestor choice.
+ * Returns 0 for no store, conflicting parent stores or an invalid association.
+ * This read never establishes an association or chooses an arbitrary parent.
  *
  * @param int $p_project_id
  * @return int  Repository id, or 0.
  */
 function repository_id_for_project( int $p_project_id ): int {
-	$t_id   = $p_project_id;
-	$t_seen = array();
-	while( $t_id > 0 && !isset( $t_seen[$t_id] ) ) {
-		$t_seen[$t_id] = true;
-		$t_repo = repository_id_linked_to_project( $t_id );
-		if( $t_repo > 0 && repository_get_row( $t_repo ) !== false ) {
-			return $t_repo;
-		}
-		$t_id = (int)project_hierarchy_get_parent( $t_id, /* show_disabled */ true );
-	}
-	return 0;
+	return repository_association_state( $p_project_id )['repository_id'];
 }
 
-/**
- * Resolve as repository_id_for_project(), creating the repository when the
- * whole tree has none yet: the new repository is created at (and named
- * after) the top-level ancestor, so a project tree shares one repository by
- * default.
- *
- * @param int $p_project_id
- * @return int  Repository id (always > 0).
- */
+/** Establish a permanent association on first storage use, creating if needed. */
 function repository_id_for_project_or_create( int $p_project_id ): int {
-	$t_repo = repository_id_for_project( $p_project_id );
-	if( $t_repo > 0 ) {
-		return $t_repo;
-	}
-
-	# Walk to the top of the (first-parent) hierarchy chain.
-	$t_top  = $p_project_id;
-	$t_seen = array();
-	while( !isset( $t_seen[$t_top] ) ) {
-		$t_seen[$t_top] = true;
-		$t_parent = (int)project_hierarchy_get_parent( $t_top, /* show_disabled */ true );
-		if( $t_parent < 1 ) {
-			break;
+	return repository_association_with_lock( static function() use ( $p_project_id ): int {
+		project_ensure_exists( $p_project_id );
+		repository_association_preserve( $p_project_id );
+		$t_state = repository_association_state( $p_project_id );
+		if( $t_state['problem'] ) {
+			throw new ClientException( lang_get( 'project_repository_select_required' ), ERROR_INVALID_FIELD_VALUE, array( 'repository_id' ) );
 		}
-		$t_top = $t_parent;
-	}
-
-	return repository_create( (string)project_get_field( $t_top, 'name' ), $t_top );
+		$t_repo = $t_state['repository_id'];
+		if( $t_repo === 0 ) {
+			$t_owner = (int)reset( $t_state['root_ids'] );
+			$t_repo = repository_create( (string)project_get_field( $t_owner, 'name' ), $t_owner );
+		}
+		repository_link_project( $p_project_id, $t_repo );
+		return $t_repo;
+	} );
 }
 
-/**
- * All project ids whose documents resolve to the given repository: every
- * project explicitly linked to it, plus all their descendants that are not
- * explicitly linked elsewhere.  Used for per-repository uniqueness checks
- * (e.g. git_path collisions across projects sharing a repository).
- *
- * @param int $p_repository_id
- * @return array<int>
- */
+/** Exactly those existing projects whose current association resolves here. */
 function repository_project_ids( int $p_repository_id ): array {
-	db_param_push();
-	$t_result = db_query(
-		'SELECT project_id FROM {project_repository} WHERE repository_id=' . db_param(),
-		array( $p_repository_id )
-	);
-	$t_linked = array();
-	while( ( $t_row = db_fetch_array( $t_result ) ) !== false ) {
-		$t_linked[] = (int)$t_row['project_id'];
+	if( $p_repository_id <= 0 ) {
+		return array();
 	}
-
 	$t_ids = array();
-	foreach( $t_linked as $t_project_id ) {
-		$t_ids[$t_project_id] = true;
-		foreach( project_hierarchy_get_all_subprojects( $t_project_id, /* show_disabled */ true ) as $t_sub ) {
-			# A descendant explicitly linked to a different repository is excluded.
-			$t_own = repository_id_linked_to_project( (int)$t_sub );
-			if( $t_own === 0 || $t_own === $p_repository_id ) {
-				$t_ids[(int)$t_sub] = true;
-			}
+	foreach( repository_association_graph() as $t_id => $t_project ) {
+		if( repository_id_for_project( (int)$t_id ) === $p_repository_id ) {
+			$t_ids[] = (int)$t_id;
 		}
 	}
-	return array_keys( $t_ids );
+	return $t_ids;
 }
 
 # =============================================================================
@@ -891,6 +900,11 @@ function repository_rename_for_owner_project( int $p_project_id ): void {
  * @return array{removed: array, failed: array, refused: string}
  */
 function repository_remove( int $p_repository_id, bool $p_force = false ): array {
+	return repository_association_with_lock( static fn() => repository_remove_locked( $p_repository_id, $p_force ) );
+}
+
+/** @internal Keep repository removal serialised with new project associations. */
+function repository_remove_locked( int $p_repository_id, bool $p_force = false ): array {
 	$t_result = array( 'removed' => array(), 'failed' => array(), 'refused' => '' );
 
 	$t_row = repository_get_row( $p_repository_id );

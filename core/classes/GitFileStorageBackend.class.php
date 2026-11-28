@@ -115,7 +115,7 @@ class GitFileStorageBackend implements FileStorageBackendInterface {
 	 * @throws ServiceException
 	 */
 	private function ensure_project_repo( int $p_project_id ): array {
-		$t_repository_id = repository_id_for_project_or_create( $p_project_id );
+		$t_repository_id = repository_association_use_storage( $p_project_id, true );
 		return repository_ensure_on_disk( $t_repository_id );
 	}
 

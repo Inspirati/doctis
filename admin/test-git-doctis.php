@@ -136,7 +136,7 @@ check( $t_repo_row !== false && (int)$t_repo_row['owner_project_id'] === $t_pare
 check( preg_match( '/^[a-z0-9\-]+-r' . $t_repo_id . '$/', repository_basename( $t_repo_id ) ) === 1,
 	'basename is <slug>-r<id>', repository_basename( $t_repo_id ) );
 check( repository_id_for_project( $t_parent ) === $t_repo_id, 'parent resolves to repository' );
-check( repository_id_for_project( $t_child ) === $t_repo_id, 'child inherits repository' );
+check( repository_id_for_project( $t_child ) === $t_repo_id, 'child saves its first-use repository association' );
 
 # ── Step 3: on-disk materialisation ─────────────────────────────────────────
 echo "Step 3: on-disk materialisation\n";
@@ -155,7 +155,8 @@ $t_cleanup['repo_ids'][] = $t_own_repo;
 check( repository_id_for_project( $t_child ) === $t_own_repo, 'explicit link overrides inheritance' );
 db_param_push();
 db_query( 'DELETE FROM {project_repository} WHERE project_id=' . db_param(), array( $t_child ) );
-check( repository_id_for_project( $t_child ) === $t_repo_id, 'unlinking falls back to inheritance' );
+repository_association_clear_cache();
+check( repository_id_for_project( $t_child ) === $t_repo_id, 'an unused project without an association can resolve prospectively' );
 
 # ── Step 4: upload → register (default template) ────────────────────────────
 echo "Step 4: primary upload with default {dwg_id}/{filename} template\n";
@@ -1183,6 +1184,15 @@ if( $t_bulk_repo === null ) {
 
 # ── Teardown ─────────────────────────────────────────────────────────────────
 echo "── Teardown ─────────────────────────────────────────────────────────────\n";
+# Include records created indirectly by bulk registration, not just named fixtures.
+foreach( $t_cleanup['projects'] as $t_project_id ) {
+	db_param_push();
+	$t_rows = db_query( 'SELECT id FROM {dwg} WHERE project_id=' . db_param(), array( $t_project_id ) );
+	while( $t_row = db_fetch_array( $t_rows ) ) {
+		$t_cleanup['dwg_ids'][] = (int)$t_row['id'];
+	}
+}
+$t_cleanup['dwg_ids'] = array_unique( $t_cleanup['dwg_ids'] );
 foreach( $t_cleanup['dwg_ids'] as $t_id ) {
 	db_param_push();
 	$t_text_id = db_result( db_query( 'SELECT dwg_text_id FROM {dwg} WHERE id=' . db_param(), array( $t_id ) ) );
@@ -1199,14 +1209,15 @@ foreach( $t_cleanup['dwg_ids'] as $t_id ) {
 		db_query( 'DELETE FROM {dwg_text} WHERE id=' . db_param(), array( $t_text_id ) );
 	}
 }
+# Delete project metadata while its repository rows are still available.
+foreach( array_reverse( $t_cleanup['projects'] ) as $t_id ) {
+	project_delete( $t_id );
+}
 foreach( $t_cleanup['repo_ids'] as $t_id ) {
 	db_param_push();
 	db_query( 'DELETE FROM {repository} WHERE id=' . db_param(), array( $t_id ) );
 	db_param_push();
 	db_query( 'DELETE FROM {project_repository} WHERE repository_id=' . db_param(), array( $t_id ) );
-}
-foreach( $t_cleanup['projects'] as $t_id ) {
-	project_delete( $t_id );
 }
 foreach( array_unique( $t_cleanup['disk'] ) as $t_path ) {
 	# The LFS object store is a third root the suite may have written into.

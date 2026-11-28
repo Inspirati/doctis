@@ -8,6 +8,26 @@ clone/push gateway this builds on.
 For what a server administrator must change to host LFS repositories, see
 [LFS_DEPLOYMENT.md](LFS_DEPLOYMENT.md).
 
+## Release-control and package limitation
+
+Clarified 27 November 2026: **Doctis does not currently guarantee a complete,
+controlled release of LFS content**, including the availability, retention and
+package inclusion of every referenced payload. Git commits identify the LFS
+pointer and its object hash; the file bytes are held separately. The current
+source-release archive exports those pointer files, not the LFS payloads.
+
+Normal LFS storage/transfer and individual primary-file downloads are supported.
+Keeping uploaded objects and including the LFS store in backups are useful
+protections, but do not amount to release-specific completeness verification
+or a self-contained release package. This is an implementation limitation,
+not a limitation on LFS's ability to identify exact content versions.
+
+Future package export is intended to offer single-repository and recursive
+submodule scope. LFS payload handling needs separate requirements before either
+mode can promise complete LFS release content. Implementation is deferred; see
+[Project repository linkage plan](PROJECT_REPOSITORY_LINKAGE_PLAN.md#64-archive-publication-and-retention-implications)
+and [Git TODO](GIT_TODO.md).
+
 ## 1. Why
 
 Doctis stores every primary registered document in git. That is right for
@@ -112,7 +132,7 @@ Call sites that must read through it:
 | `file_download.php` (primary) | echoes `retrieve()`'s content | streams, so a 500 MB file does not have to fit in `memory_limit` |
 | `file_dwg_primary_register()` | records `filesize` from the blob | records the pointer's `size`, which is the real file's size |
 | Publishing | pandoc reads the file | a pointer is not Markdown; refuse with a clear message |
-| `git archive` (source release) | streams the tree | **still emits pointers.** Known gap, not fixed: a release archive of an LFS repository carries pointer files unless `git archive` is given a smudge filter. Left for a decision, because a release of a hardware repository may legitimately want either |
+| `git archive` (source release) | streams the tree | **Still emits pointers.** The current exporter does not substitute LFS payloads or verify a complete LFS release package; see the release-control limitation above. |
 | Git Store preview | shows the blob | **still shows the pointer text.** Known gap; harmless, since the size column beside it is now the real one |
 
 ## 6. Import

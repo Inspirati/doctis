@@ -19,7 +19,8 @@ require_api( 'repository_api.php' );
 require_api( 'file_dwg_api.php' );
 
 $t_repo_id        = repository_id_for_project( $f_project_id );
-$t_repo_own       = repository_id_linked_to_project( $f_project_id ) === $t_repo_id && $t_repo_id > 0;
+$t_repo_state     = repository_association_state( (int)$f_project_id );
+$t_repo_own       = repository_project_owns( (int)$f_project_id, $t_repo_id );
 $t_repo_row       = $t_repo_id > 0 ? repository_get_row( $t_repo_id ) : false;
 $t_repo_owner     = $t_repo_row ? (int)$t_repo_row['owner_project_id'] : 0;
 $t_repo_bare      = $t_repo_id > 0 ? repository_bare_path( $t_repo_id ) : '';
@@ -39,7 +40,8 @@ db_param_push();
 $t_repo_doc_count = (int)db_result( db_query(
 	'SELECT COUNT(*) FROM {dwg_primary_file} f INNER JOIN {dwg} d ON d.id = f.dwg_id'
 	. ' WHERE d.project_id=' . db_param(), array( (int)$f_project_id ) ) );
-$t_repo_can_split = !$t_repo_own && $t_repo_doc_count === 0;
+$t_repo_used = config_get( 'repository_storage_used', OFF, ALL_USERS, $f_project_id );
+$t_repo_can_split = !$t_repo_own && $t_repo_doc_count === 0 && !$t_repo_used;
 ?>
 <div class="col-md-12 col-xs-12">
 	<div class="space-10"></div>
@@ -47,6 +49,7 @@ $t_repo_can_split = !$t_repo_own && $t_repo_doc_count === 0;
 	<form method="post" action="manage_proj_repo_update.php">
 		<?php echo form_security_field( 'manage_proj_repo_update' ) ?>
 		<input type="hidden" name="project_id" value="<?php echo (int)$f_project_id ?>" />
+		<input type="hidden" name="expected_repository_id" value="<?php echo (int)$t_repo_state['bound_id'] ?>" />
 		<div class="widget-box widget-color-blue2">
 			<div class="widget-header widget-header-small">
 				<h4 class="widget-title lighter">
@@ -62,14 +65,16 @@ $t_repo_can_split = !$t_repo_own && $t_repo_doc_count === 0;
 					<th class="category width-30"><?php echo lang_get( 'project_repository' ) ?></th>
 					<td>
 <?php if( $t_repo_id === 0 ): ?>
-						<span class="grey"><?php echo lang_get( 'project_repository_none' ) ?></span>
+						<span class="grey"><?php echo lang_get( $t_repo_state['problem']
+							? 'project_repository_select_required' : 'project_repository_none' ) ?></span>
 <?php else: ?>
 						<a href="manage_git_store_page.php?repo=<?php echo urlencode( repository_basename( $t_repo_id ) ) ?>"><code><?php
 							echo string_display_line( repository_basename( $t_repo_id ) ) ?></code></a>
 <?php	if( $t_repo_own ): ?>
 						&nbsp;<span class="label label-success"><?php echo lang_get( 'project_repository_own' ) ?></span>
 <?php	else: ?>
-						&nbsp;<span class="label label-default"><?php echo lang_get( 'project_repository_inherited' ) ?></span>
+						&nbsp;<span class="label label-default"><?php echo lang_get( $t_repo_state['bound_id'] > 0
+							? 'project_repository_shared' : 'project_repository_prospective' ) ?></span>
 						<span class="small">&nbsp;<?php echo sprintf( lang_get( 'project_repository_from' ),
 							'<a href="manage_proj_edit_page.php?project_id=' . $t_repo_owner . '">'
 							. string_display_line( project_get_name( $t_repo_owner ) ) . '</a>' ) ?></span>
@@ -99,6 +104,35 @@ $t_repo_can_split = !$t_repo_own && $t_repo_doc_count === 0;
 						</a>
 <?php		endif; ?>
 <?php	endif; ?>
+<?php endif; ?>
+					</td>
+				</tr>
+				<tr>
+					<th class="category"><?php echo lang_get( 'project_repository_assignment' ) ?></th>
+					<td>
+						<p class="small"><?php echo lang_get( $t_repo_state['bound_id'] > 0
+							? 'project_repository_fixed_help' : 'project_repository_binding_help' ) ?></p>
+<?php if( !$t_repo_own && ( ( !$t_repo_used && $t_repo_doc_count === 0 )
+	|| ( $t_repo_state['bound_id'] === 0 && access_has_global_level( ADMINISTRATOR ) ) ) ): ?>
+						<select name="repository_id" aria-label="<?php echo lang_get( 'project_repository_select' ) ?>" class="input-sm">
+							<option value="0"><?php echo lang_get( 'project_repository_select' ) ?></option>
+<?php
+	$t_repo_choices = db_query( 'SELECT id, name, owner_project_id FROM {repository} ORDER BY name, id' );
+	while( $t_choice = db_fetch_array( $t_repo_choices ) ) {
+		$t_choice_owner = (int)$t_choice['owner_project_id'];
+		if( !project_exists( $t_choice_owner ) || !access_has_project_level( config_get( 'manage_project_threshold' ), $t_choice_owner ) ) {
+			continue;
+		}
+?>
+							<option value="<?php echo (int)$t_choice['id'] ?>"><?php
+								echo string_display_line( repository_basename( (int)$t_choice['id'] ) ) ?></option>
+<?php } ?>
+						</select>
+						<button type="submit" name="action" value="assign" class="btn btn-sm btn-white btn-round"><?php echo lang_get( 'project_repository_assign' ) ?></button>
+						<p class="small"><?php echo lang_get( 'project_repository_assignment_help' ) ?></p>
+<?php endif; ?>
+<?php if( access_has_global_level( ADMINISTRATOR ) ): ?>
+						<a href="manage_repo_associations_page.php"><?php echo lang_get( 'project_repository_review' ) ?></a>
 <?php endif; ?>
 					</td>
 				</tr>

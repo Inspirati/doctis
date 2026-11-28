@@ -504,10 +504,10 @@ $g_upgrade[$t_idx++] = array( 'UpdateSQL',
 );
 
 # ── Step 25: project_repository ─────────────────────────────────────────────
-# Explicit project → repository link.  A project with no row inherits its
-# repository by walking up the project hierarchy; a repository is created at
-# the top-level project on first need.  Kept as a Doctis-parallel link table
-# so the MantisBT {project} table stays untouched.
+# Permanent project → repository association, saved on first content use or
+# explicit assignment. Several projects may share a store independently of
+# their current hierarchy. No row means unassigned (a prospective, unambiguous
+# ancestor choice may be displayed). No DDL change is needed for this behaviour.
 $g_upgrade[$t_idx++] = array( 'UpdateSQL',
 	"CREATE TABLE IF NOT EXISTS " . db_get_table( 'project_repository' ) . " (
 	  `project_id` int(10) unsigned NOT NULL,

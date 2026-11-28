@@ -53,6 +53,9 @@ $g_cache_project_inheritance = null;
  * @return void
  */
 function project_hierarchy_clear_cache() {
+	if( function_exists( 'repository_association_clear_cache' ) ) {
+		repository_association_clear_cache();
+	}
 	global $g_cache_project_hierarchy_enabled, $g_cache_project_hierarchy_all;
 	global $g_cache_project_inheritance_enabled, $g_cache_project_inheritance_all;
 	global $g_cache_project_hierarchy, $g_cache_project_inheritance;
@@ -73,18 +76,25 @@ function project_hierarchy_clear_cache() {
  * @return void
  */
 function project_hierarchy_add( $p_child_id, $p_parent_id, $p_inherit_parent = true ) {
-	if( in_array( $p_parent_id, project_hierarchy_get_all_subprojects( $p_child_id ) ) ) {
-		trigger_error( ERROR_PROJECT_RECURSIVE_HIERARCHY, ERROR );
-	}
+	require_api( 'repository_api.php' );
+	repository_association_with_lock( static function() use ( $p_child_id, $p_parent_id, $p_inherit_parent ): void {
+		project_hierarchy_clear_cache();
+		repository_association_preserve( (int)$p_child_id );
+		if( (int)$p_child_id === (int)$p_parent_id
+			|| in_array( $p_parent_id, project_hierarchy_get_all_subprojects( $p_child_id, true ) ) ) {
+			trigger_error( ERROR_PROJECT_RECURSIVE_HIERARCHY, ERROR );
+		}
 
-	db_param_push();
-	$t_query = 'INSERT INTO {project_hierarchy}
-						( child_id, parent_id, inherit_parent )
-						VALUES
-						( ' . db_param() . ', ' . db_param() . ', ' . db_param() . ' )';
-	db_query( $t_query, array( $p_child_id, $p_parent_id, $p_inherit_parent ) );
+		db_param_push();
+		$t_query = 'INSERT INTO {project_hierarchy}
+							( child_id, parent_id, inherit_parent )
+							VALUES
+							( ' . db_param() . ', ' . db_param() . ', ' . db_param() . ' )';
+		db_query( $t_query, array( $p_child_id, $p_parent_id, $p_inherit_parent ) );
 
-	project_hierarchy_clear_cache();
+		project_hierarchy_clear_cache();
+
+	} );
 }
 
 /**
@@ -112,13 +122,19 @@ function project_hierarchy_update( $p_child_id, $p_parent_id, $p_inherit_parent 
  * @return void
  */
 function project_hierarchy_remove( $p_child_id, $p_parent_id ) {
-	db_param_push();
-	$t_query = 'DELETE FROM {project_hierarchy} WHERE child_id = ' . db_param() . '
-						AND parent_id = ' . db_param();
+	require_api( 'repository_api.php' );
+	repository_association_with_lock( static function() use ( $p_child_id, $p_parent_id ): void {
+		project_hierarchy_clear_cache();
+		repository_association_preserve( (int)$p_child_id );
+		db_param_push();
+		$t_query = 'DELETE FROM {project_hierarchy} WHERE child_id = ' . db_param() . '
+							AND parent_id = ' . db_param();
 
-	db_query( $t_query, array( $p_child_id, $p_parent_id ) );
+		db_query( $t_query, array( $p_child_id, $p_parent_id ) );
 
-	project_hierarchy_clear_cache();
+		project_hierarchy_clear_cache();
+
+	} );
 }
 
 /**
@@ -127,13 +143,19 @@ function project_hierarchy_remove( $p_child_id, $p_parent_id ) {
  * @return void
  */
 function project_hierarchy_remove_all( $p_project_id ) {
-	db_param_push();
-	$t_query = 'DELETE FROM {project_hierarchy} WHERE child_id = ' . db_param() . '
-						  OR parent_id = ' . db_param();
+	require_api( 'repository_api.php' );
+	repository_association_with_lock( static function() use ( $p_project_id ): void {
+		project_hierarchy_clear_cache();
+		repository_association_preserve( (int)$p_project_id );
+		db_param_push();
+		$t_query = 'DELETE FROM {project_hierarchy} WHERE child_id = ' . db_param() . '
+							  OR parent_id = ' . db_param();
 
-	db_query( $t_query, array( $p_project_id, $p_project_id ) );
+		db_query( $t_query, array( $p_project_id, $p_project_id ) );
 
-	project_hierarchy_clear_cache();
+		project_hierarchy_clear_cache();
+
+	} );
 }
 
 /**

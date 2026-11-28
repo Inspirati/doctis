@@ -83,17 +83,27 @@ A git repository is a first-class Doctis entity — a `{repository}` row
 Projects map to repositories through the `{project_repository}` link table
 (kept Doctis-parallel so the MantisBT `{project}` table stays untouched):
 
-- A project with an **explicit link** uses that repository.
-- A project without one **inherits** by walking up the project hierarchy to
-  the nearest linked ancestor.
-- When no ancestor has a repository either, one is **created on demand at the
-  top-level project** (named after it, owned by it) the first time any
-  document in the tree stores a file.
+- A project with a **saved association** uses that repository independently
+  of its current parent relationships. Several projects may share a store.
+- Without an association, read-only lookup shows a **prospective** store only
+  when all relevant parent paths resolve unambiguously. Conflicting stores
+  require explicit selection in Manage Project; cache order is not a policy.
+- First content use saves the association. If no repository exists, one is
+  created at the unambiguous top-level ancestor and associated with the project
+  using it. Viewing and clone instructions do not bind storage.
+- Adding/unlinking parents leaves saved storage unchanged. Explicit ownership
+  is separately recorded by `repository.owner_project_id`; using another
+  project's store does not confer ownership or its policy controls.
 
 A project tree therefore shares one repository by default — the natural model
 for monorepos and sub-projects — while any sub-project can be given its own
 repository by an explicit link. Resolution lives in
-`repository_id_for_project()` / `repository_id_for_project_or_create()`.
+`repository_id_for_project()` / `repository_id_for_project_or_create()`;
+association preservation, evidence review and first-use locking are in
+`core/repository_association_api.php`. Existing stores can be reviewed through
+**Manage Project → Repository → Review Storage Associations**. No schema
+rebuild is required. See the [rollout procedure](PROJECT_REPOSITORY_LINKAGE_PLAN.md#9-storage-association-implementation-and-rollout)
+before updating an existing installation or restoring an older backup.
 
 ### On-disk layout
 
