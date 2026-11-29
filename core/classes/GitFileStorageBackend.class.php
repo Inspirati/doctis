@@ -156,6 +156,7 @@ class GitFileStorageBackend implements FileStorageBackendInterface {
 		$t_paths    = $this->ensure_project_repo( $t_project_id );
 		$t_bare     = $t_paths['bare'];
 		$t_worktree = $t_paths['worktree'];
+		repository_testing_checkpoint( 'before_store', $t_project_id );
 
 		# Remote pushes advance the bare repo independently of this worktree;
 		# sync before staging so our commit fast-forwards from origin HEAD.
@@ -220,6 +221,7 @@ class GitFileStorageBackend implements FileStorageBackendInterface {
 			);
 		}
 
+		repository_testing_checkpoint( 'after_store', $t_project_id );
 		return array(
 			'diskfile' => $t_sha,
 			'folder'   => $t_bare,

@@ -307,6 +307,7 @@ function repository_association_preserve( int $p_project_id, array $p_selections
 /** Establish storage before a content write. Keep the binding on failed writes. */
 function repository_association_use_storage( int $p_project_id, bool $p_create = false ): int {
 	return repository_association_with_lock( static function() use ( $p_project_id, $p_create ): int {
+		repository_testing_checkpoint( 'first_use', $p_project_id );
 		if( $p_create ) {
 			$t_repo = repository_id_for_project_or_create( $p_project_id );
 		} else {

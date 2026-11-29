@@ -261,6 +261,7 @@ function repository_submodule_reconcile_store( int $p_id, array $p_graph, bool $
 			$t_args = array_merge( $t_args, array( '-p', $t_head ) );
 		}
 		$t_new = trim( repository_submodule_git( $t_bare, $t_args, "Maintain Doctis project submodules\n", $t_identity ) );
+		repository_testing_checkpoint( 'before_publish', (int)repository_get_row( $p_id )['owner_project_id'] );
 		repository_submodule_git( $t_bare, array( 'update-ref', '-m', 'Doctis submodule composition', $t_branch, $t_new,
 			$t_head !== '' ? $t_head : str_repeat( '0', 40 ) ) );
 		$t_result['commit'] = $t_new;

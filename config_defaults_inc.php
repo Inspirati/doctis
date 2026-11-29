@@ -2683,6 +2683,9 @@ $g_dwg_publish_approved_statuses = array( ACCEPTED, INCORPORATED );
  */
 $g_git_http_enabled = OFF;
 
+# Administrator-only bounded test support. Enable only on a dedicated testbed.
+$g_repository_testing_enabled = OFF;
+
 /**
  * Absolute path to the git-http-backend CGI executable used by the gateway.
  *

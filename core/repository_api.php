@@ -56,6 +56,7 @@ require_api( 'access_api.php' );
 require_api( 'utility_api.php' );
 require_api( 'repository_association_api.php' );
 require_api( 'repository_submodule_api.php' );
+require_api( 'repository_testing_api.php' );
 
 use Mantis\Exceptions\ServiceException;
 use Mantis\Exceptions\ClientException;
@@ -231,6 +232,7 @@ function repository_association_write( int $p_project_id, int $p_repository_id )
 		repository_association_clear_cache();
 		$t_audit[] = array( 'time' => time(), 'user_id' => auth_is_user_authenticated() ? auth_get_current_user_id() : 0,
 			'old_repository_id' => $t_previous, 'repository_id' => $p_repository_id );
+		repository_testing_checkpoint( 'audit', $p_project_id );
 		config_set( 'repository_association_history', $t_audit, ALL_USERS, $p_project_id );
 	} );
 	repository_submodule_schedule();
