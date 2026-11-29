@@ -125,6 +125,7 @@ class Client:
             self.trace.append({'method':method, 'path':urlparse(url).path, 'status':response.status_code,
                                'seconds':round(time.monotonic()-started, 3)})
             if not response.is_redirect:
+                self.last_response = response
                 return response
             url = urljoin(url, response.headers['Location'])
             if response.status_code == 303 or (response.status_code in (301,302) and method == 'POST'):
@@ -208,12 +209,12 @@ class Campaign:
             text += '## Supplemental local verification\n\n'
             text += 'These checks used PHP 8.4, a disposable database, separate temporary Git/LFS\nroots and disabled email. They do not establish remote Docker/PHP behaviour\nand do not count as passes in the remote case matrix.\n\n'
             text += '| Check | Result |\n| --- | --- |\n'
-            text += f'| Core suite, including six helper cases | {local["tests"]} tests / {local["assertions"]} assertions; one existing skip |\n'
+            text += f'| Core suite, including bounded-helper cases | {local["tests"]} tests / {local["assertions"]} assertions; one existing skip |\n'
             text += '| First working path | Passed project/store creation, child gateway push, first parent composition, recursive checkout, parent upload/download, pinned retry, explicit refresh, old-baseline checkout and no-change idempotence |\n'
             text += '| Helper HTTP guards | Four passed: anonymous denial, missing CSRF rejection, mutation outside the fixture refused, developer denied |\n'
             text += '| Driver origin guards | Passed restricted-origin recursive checkout and URL/redirect rejection; mock foreign redirects were rejected before any follow-up request |\n\n'
             text += 'Driver defects found during rehearsal (path argument conversion, primary-download\nlink selection and local/remote report separation) were corrected before remote\nuse. No application feature defect has been established by this campaign.\n\n'
-            text += 'Private evidence includes the core log, synthetic manifest, Git clones and\n`local-verification.json`. The bounded helper remains undeployed; additional\ncorruption/restore controls and the remaining case driver are unfinished.\n\n'
+            text += 'Private evidence includes the core logs, synthetic manifest, Git clones and\n`local-verification.json`. Local evidence remains separate from the remote cases.\n\n'
             if self.results.get('local_cleanup'):
                 text += self.results['local_cleanup']+'\n\n'
         text += '## Defects and limitations\n\n'
@@ -229,7 +230,11 @@ class Campaign:
     def case(self, key):
         self.current = key
         c = self.results['cases'][key]
-        c.update(status='Running', observations=[], assertions=[])
+        if c['status'] in ('Fail','Pass','Blocked'):
+            c.setdefault('attempts',[]).append({k:v for k,v in c.items() if k!='attempts'})
+        started = time.monotonic()
+        c.pop('error',None)
+        c.update(status='Running', observations=[], assertions=[],commit=self.state.get('deployed_commit'),started=time.time())
         self.save()
         try:
             yield
@@ -241,6 +246,7 @@ class Campaign:
         else:
             c['status'] = 'Pass'
         finally:
+            c['seconds'] = round(time.monotonic()-started,3)
             self.current = None
             self.save()
 
@@ -280,18 +286,25 @@ class Campaign:
     def project(self, alias, parent=None):
         if alias in self.state['projects']:
             return self.state['projects'][alias]
+        name = self.state['prefix']+'-'+alias
+        p = self.client.page('manage_proj_page.php')
+        existing = next((a.attrs['href'] for a in p.root.all('a') if a.text.strip().endswith(name) and 'manage_proj_edit_page.php?' in a.attrs.get('href','')),None)
+        if existing:
+            pid = int(parse_qs(urlparse(existing).query)['project_id'][0])
+            self.state['projects'][alias] = pid;self.save()
+            if getattr(self.client,'run',None):self.client.helper('register',projects=[pid])
+            return pid
         path = 'manage_proj_create_page.php'
         if parent is not None:
             path += '?parent_id='+str(parent)
         p = self.client.page(path)
         f = p.form('manage_proj_create.php')
-        name = self.state['prefix']+'-'+alias
         d = {'name':name,'description':'Synthetic repository campaign fixture','status':'10','view_state':'10', 'inherit_global':'on'}
         if parent is not None:
             d.update(parent_id=str(parent),inherit_parent='on')
         self.client.submit(f,d)
         p = self.client.page('manage_proj_page.php')
-        link = next(a.attrs['href'] for a in p.root.all('a') if a.text.strip()==name and 'manage_proj_edit_page.php?' in a.attrs.get('href',''))
+        link = next(a.attrs['href'] for a in p.root.all('a') if a.text.strip().endswith(name) and 'manage_proj_edit_page.php?' in a.attrs.get('href',''))
         pid = int(parse_qs(urlparse(link).query)['project_id'][0])
         self.state['projects'][alias] = pid
         self.save()
@@ -331,13 +344,20 @@ class Campaign:
 
     def link(self, child, parent):
         p = self.client.page('manage_proj_edit_page.php?project_id='+str(parent))
+        for a in p.root.all('a'):
+            href=a.attrs.get('href','')
+            if 'manage_proj_subproj_delete.php?' in href and parse_qs(urlparse(href).query).get('subproject_id')==[str(child)]:
+                return self.client.last_response
         f = p.form('manage_proj_subproj_add.php')
         return self.client.submit(f,{'project_id':parent,'subproject_id':child,'inherit_parent':'on'})
 
     def unlink(self, child, parent):
         p = self.client.page('manage_proj_edit_page.php?project_id='+str(parent))
-        f = next(f for f in p.root.all('form') if 'manage_proj_subproj_delete.php' in f.attrs.get('action','') and str(fields(f).get('subproject_id'))==str(child))
-        return self.client.submit(f,{'project_id':parent,'subproject_id':child})
+        link = next((a.attrs['href'] for a in p.root.all('a') if 'manage_proj_subproj_delete.php?' in a.attrs.get('href','')
+                     and parse_qs(urlparse(a.attrs['href']).query).get('subproject_id')==[str(child)]),None)
+        if link is None:return self.client.last_response
+        r=self.client.request('GET',link);self.client.healthy(r)
+        return r
 
     def assign(self, project, repository):
         r = self.client.submit(self.repoform(project),{'action':'assign','repository_id':repository})
@@ -438,7 +458,7 @@ def main():
     parser.add_argument('--allow-host',required=True)
     parser.add_argument('--credentials',required=True)
     parser.add_argument('--evidence',required=True)
-    parser.add_argument('phase',choices=['preflight'])
+    parser.add_argument('phase',choices=['preflight','baseline','smoke','association','composition','versions','security','failures','integration','recovery','scale','finish'])
     args = parser.parse_args()
     campaign = Campaign(args)
     try:
@@ -458,6 +478,9 @@ def main():
             p = campaign.client.request('GET','manage_php_error_log_page.php?count=2000')
             campaign.state['php_log_before'] = [n.text for n in Page(p.text).root.all('pre')]
             campaign.save()
+        else:
+            from repository_campaign_cases import run
+            run(campaign,args.phase)
         print(json.dumps({'phase':args.phase,'counts':dict(Counter(c['status'] for c in campaign.results['cases'].values()))}))
     finally:
         campaign.save()

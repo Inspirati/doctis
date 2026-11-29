@@ -86,4 +86,68 @@ class RepositoryTestingTest extends MantisCoreBase {
 		$t_status = repository_testing_action( 'fault_status', array( 'run' => $this->run['id'] ) );
 		$this->assertTrue( $t_status['armed'] );
 	}
+
+	public function testObjectFaultModesRestoreExactBytes(): void {
+		require_api( 'git_lfs_api.php' );
+		$t_project = $this->project();
+		$t_repository = repository_create( 'Synthetic object fault', $t_project );
+		repository_ensure_on_disk( $t_repository );
+		$t_bytes = 'Synthetic binary object ' . random_bytes( 32 );
+		$t_oid = hash( 'sha256', $t_bytes );
+		$t_path = git_lfs_object_path( $t_repository, $t_oid );
+		mkdir( dirname( $t_path ), 0700, true ); file_put_contents( $t_path, $t_bytes );
+		$t_args = array( 'run' => $this->run['id'], 'project' => $t_project, 'oid' => $t_oid );
+		foreach( array( 'missing', 'truncate', 'same_size' ) as $t_mode ) {
+			try {
+				$t_result = repository_testing_action( 'lfs_fault', $t_args + array( 'mode' => $t_mode ) );
+				if( $t_mode === 'missing' ) { $this->assertFalse( $t_result['exists'] ); }
+				else {
+					$this->assertSame( $t_mode === 'truncate' ? 0 : strlen( $t_bytes ), $t_result['size'] );
+					$this->assertNotSame( $t_bytes, file_get_contents( $t_path ) );
+				}
+			} finally {
+				repository_testing_action( 'lfs_repair', $t_args );
+			}
+			$this->assertSame( $t_bytes, file_get_contents( $t_path ) );
+		}
+		unlink( $t_path );
+	}
+
+	public function testPrimaryEvidenceFaultCanBeRepairedWithoutLosingRegistration(): void {
+		require_api( 'file_dwg_api.php' );
+		$t_project = $this->project();
+		$t_document = new \DwgData();
+		$t_document->project_id = $t_project;
+		$t_document->creator_id = auth_get_current_user_id();
+		$t_document->category_id = 0;
+		$t_document->title = $t_document->summary = 'Synthetic primary fault';
+		$t_document->description = 'Synthetic fixture';
+		$t_document->revision_date = $t_document->release_date = $t_document->due_date = 1;
+		$t_id = (int)$t_document->create();
+		$t_tmp = tempnam( sys_get_temp_dir(), 'fixture-' ); file_put_contents( $t_tmp, 'Synthetic primary bytes' );
+		try {
+			file_dwg_primary_add( $t_id, auth_get_current_user_id(), $t_tmp, 'file.txt', filesize( $t_tmp ), 'text/plain' );
+			$t_original = file_dwg_primary_get( $t_id );
+			$t_args = array( 'run' => $this->run['id'], 'project' => $t_project, 'document' => $t_id );
+			foreach( array( 'missing_commit', 'missing_path' ) as $t_mode ) {
+				try {
+					repository_testing_action( 'corrupt_primary', $t_args + array( 'mode' => $t_mode ) );
+					$this->assertFalse( repository_association_verify( repository_id_for_project( $t_project ), repository_association_evidence( $t_project ) ) );
+				} finally {
+					repository_testing_action( 'repair_primary', $t_args );
+				}
+				$this->assertEquals( $t_original, file_dwg_primary_get( $t_id ) );
+				$this->assertSame( 'Synthetic primary bytes', file_dwg_primary_get_content( $t_id )['content'] );
+			}
+		} finally {
+			@unlink( $t_tmp );
+			dwg_delete( $t_id );
+		}
+	}
+
+	public function testSchemaEvidenceReturnsOnlyDigests(): void {
+		$t_result = repository_testing_action( 'schema', array( 'run' => $this->run['id'] ) );
+		$this->assertCount( 13, $t_result );
+		foreach( $t_result as $t_digest ) { $this->assertMatchesRegularExpression( '/^[a-f0-9]{64}$/D', $t_digest ); }
+	}
 }

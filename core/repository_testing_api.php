@@ -154,6 +154,17 @@ function repository_testing_action( string $p_action, array $p_args ): array {
 	$t_state = repository_testing_state( (string)( $p_args['run'] ?? '' ) );
 	if( (int)$t_state['user'] !== auth_get_current_user_id() ) { throw new \RuntimeException( 'Run belongs to another user.' ); }
 	if( $p_action === 'snapshot' ) { return repository_testing_snapshot(); }
+	if( $p_action === 'schema' ) {
+		$t_tables = array();
+		foreach( array( 'project', 'project_hierarchy', 'project_repository', 'repository', 'dwg', 'documents', 'dwg_primary_file',
+			'dwg_primary_draft', 'dwg_history', 'user', 'company', 'license', 'config' ) as $t_name ) {
+			$t_query = db_query( 'SHOW CREATE TABLE ' . db_get_table( $t_name ) );
+			$t_result = db_fetch_array( $t_query );
+			$t_definition = array_values( $t_result )[1];
+			$t_tables[$t_name] = hash( 'sha256', preg_replace( '/ AUTO_INCREMENT=\d+/', '', $t_definition ) );
+		}
+		return $t_tables;
+	}
 	if( $p_action === 'diagnose' ) { return repository_testing_diagnose( (int)$p_args['project'] ); }
 	if( $p_action === 'register' ) {
 		foreach( $p_args['projects'] as $t_id ) {
@@ -202,6 +213,41 @@ function repository_testing_action( string $p_action, array $p_args ): array {
 	}
 	$t_project = (int)( $p_args['project'] ?? 0 );
 	repository_testing_project( $t_state, $t_project );
+	if( $p_action === 'details' ) {
+		$t_out = array();
+		foreach( array( 'dwg_primary_file', 'dwg_primary_draft', 'dwg_history' ) as $t_table ) {
+			db_param_push();
+			$t_result = db_query( 'SELECT f.* FROM {' . $t_table . '} f JOIN {dwg} d ON d.id=f.dwg_id WHERE d.project_id=' . db_param() . ' ORDER BY f.id', array( $t_project ) );
+			$t_out[$t_table] = array();
+			while( $t_row = db_fetch_array( $t_result ) ) { $t_out[$t_table][] = $t_row; }
+		}
+		return $t_out;
+	}
+	if( $p_action === 'corrupt_primary' || $p_action === 'repair_primary' ) {
+		$t_document = (int)$p_args['document'];
+		if( (int)dwg_get_field( $t_document, 'project_id' ) !== $t_project ) { throw new \RuntimeException( 'Document is outside the fixture.' ); }
+		$t_key = 'primary-' . $t_document;
+		if( $p_action === 'corrupt_primary' ) {
+			if( isset( $t_state['saved'][$t_key] ) ) { throw new \RuntimeException( 'Repair existing primary fault first.' ); }
+			db_param_push();
+			$t_query = db_query( 'SELECT id, git_sha, git_path FROM {dwg_primary_file} WHERE dwg_id=' . db_param(), array( $t_document ) );
+			$t_row = db_fetch_array( $t_query );
+			if( !$t_row ) { throw new \RuntimeException( 'No primary to fault.' ); }
+			if( !in_array( $p_args['mode'], array( 'missing_commit', 'missing_path' ), true ) ) { throw new \RuntimeException( 'Unknown primary fault.' ); }
+			$t_state['saved'][$t_key] = $t_row; repository_testing_save( $t_state );
+			$t_new = $t_row;
+			if( $p_args['mode'] === 'missing_commit' ) { $t_new['git_sha'] = str_repeat( 'f', 40 ); }
+			else { $t_new['git_path'] = '__repository_test_missing_path__'; }
+		} else {
+			$t_new = $t_state['saved'][$t_key] ?? null;
+			if( !$t_new ) { throw new \RuntimeException( 'No saved primary fault.' ); }
+		}
+		db_param_push();
+		db_query( 'UPDATE {dwg_primary_file} SET git_sha=' . db_param() . ', git_path=' . db_param() . ' WHERE id=' . db_param(),
+			array( $t_new['git_sha'], $t_new['git_path'], (int)$t_new['id'] ) );
+		if( $p_action === 'repair_primary' ) { unset( $t_state['saved'][$t_key] ); repository_testing_save( $t_state ); }
+		return array( 'repaired' => $p_action === 'repair_primary' );
+	}
 	if( $p_action === 'membership' ) {
 		$t_user = (int)$p_args['user'];
 		if( !in_array( $t_user, $t_state['users'], true ) ) { throw new \RuntimeException( 'Not a test user.' ); }
@@ -236,6 +282,35 @@ function repository_testing_action( string $p_action, array $p_args ): array {
 	}
 	$t_id = repository_id_for_project( $t_project );
 	$t_bare = repository_testing_store( $t_state, $t_id );
+	if( $p_action === 'remove_store' ) { return repository_remove( $t_id, !empty( $p_args['force'] ) ); }
+	if( $p_action === 'lfs_fault' || $p_action === 'lfs_repair' ) {
+		require_api( 'git_lfs_api.php' );
+		$t_oid = (string)$p_args['oid'];
+		if( !git_lfs_oid_valid( $t_oid ) ) { throw new \RuntimeException( 'Invalid object identifier.' ); }
+		$t_path = git_lfs_object_path( $t_id, $t_oid );
+		$t_root = realpath( git_lfs_repo_root( $t_id ) );
+		$t_parent = realpath( dirname( $t_path ) );
+		if( !$t_root || !$t_parent || strpos( $t_parent, $t_root . '/' ) !== 0 || is_link( $t_path ) ) { throw new \RuntimeException( 'Unsafe fixture object path.' ); }
+		$t_key = 'lfs-' . $t_id . '-' . $t_oid;
+		$t_backup = repository_testing_root() . '/' . $t_state['id'] . '-' . $t_key;
+		if( $p_action === 'lfs_fault' ) {
+			if( isset( $t_state['saved'][$t_key] ) || !is_file( $t_path ) || filesize( $t_path ) > 2097152 ) { throw new \RuntimeException( 'Object missing, too large or already faulted.' ); }
+			if( !in_array( $p_args['mode'], array( 'missing', 'truncate', 'same_size' ), true ) ) { throw new \RuntimeException( 'Unknown object fault.' ); }
+			if( !copy( $t_path, $t_backup ) ) { throw new \RuntimeException( 'Cannot save fixture object.' ); }
+			chmod( $t_backup, 0600 );
+			$t_state['saved'][$t_key] = true; repository_testing_save( $t_state );
+			if( $p_args['mode'] === 'missing' ) { unlink( $t_path ); }
+			else {
+				$t_size = filesize( $t_path );
+				file_put_contents( $t_path, $p_args['mode'] === 'truncate' ? '' : str_repeat( "\0", $t_size ) );
+			}
+		} else {
+			if( empty( $t_state['saved'][$t_key] ) || !is_file( $t_backup ) || !copy( $t_backup, $t_path ) ) { throw new \RuntimeException( 'Cannot restore fixture object.' ); }
+			unlink( $t_backup ); unset( $t_state['saved'][$t_key] ); repository_testing_save( $t_state );
+		}
+		clearstatcache( true, $t_path );
+		return array( 'exists' => is_file( $t_path ), 'size' => is_file( $t_path ) ? filesize( $t_path ) : null );
+	}
 	if( $p_action === 'maintenance_commit' ) {
 		list( $t_branch, $t_head ) = repository_submodule_head( $t_bare );
 		$t_tree = trim( repository_submodule_git( $t_bare, array( 'rev-parse', $t_head . '^{tree}' ) ) );
