@@ -1,15 +1,17 @@
 # Project hierarchy, repository associations and optional workspaces
 
-Raised: 26 November 2026. Updated: 28 November 2026.
-Status: **Option A implemented in the working tree; deployment pending.
-Automatic submodules and package-export extensions remain design proposals.**
+Raised: 26 November 2026. Updated: 29 November 2026.
+Status: **Option A and managed submodules (B2) implemented and deployed to the
+remote development instance. Comprehensive remote testing is planned;
+recursive package-export extensions remain deferred.**
 Tracked in [GIT_TODO.md](GIT_TODO.md).
 
 This document records two related proposals: preserving a project's repository
 when its organisational relationships change, and making separate repositories
 convenient to obtain together or reference as a recursive release baseline.
-The Option A implementation and rollout are described in §9; the remaining
-proposals have not been implemented. Examples use generic project names
+The Option A implementation and rollout are described in §9, and automatic
+submodules in §10. The [remote development test plan](PROJECT_REPOSITORY_TEST_PLAN.md)
+defines the next validation campaign. Examples use generic project names
 and illustrative repository identifiers, not deployment data.
 
 ## 1. Problem and intended separation
@@ -19,11 +21,12 @@ beneath more than one parent. This flexibility is useful and should be retained.
 The same project can appear under different families without copying its
 registrations, issues or other records.
 
-Current repository inheritance assumes a single ancestry chain. A project
-without an explicit repository association follows the first parent returned
-by the hierarchy lookup. Adding or removing a relationship can therefore
-change which repository is used for existing document paths and commits.
-The relationship operation does not move content between repositories.
+The previous repository inheritance assumed a single ancestry chain. A project
+without an explicit repository association followed the first parent returned
+by the hierarchy lookup. Adding or removing a relationship could therefore
+change which repository was used for existing document paths and commits.
+The relationship operation did not move content between repositories. The
+persistent associations in §9 address this mismatch.
 
 Three separate concepts need explicit treatment:
 
@@ -167,11 +170,12 @@ or repository migration, and should not be presented as one.
 
 ## 5. Separate repositories and ordinary cloning
 
-Doctis does not currently generate submodule entries from project relationships.
-Cloning a parent repository therefore does not discover repositories belonging
-to its subprojects. A user can clone those stores separately, or use submodules
-already authored in the repository by a maintainer. Merely linking projects
-in Doctis creates neither `.gitmodules` nor a Git submodule reference.
+Before the implementation in §10, Doctis did not generate submodule entries
+from project relationships. Managed composition now commits `.gitmodules` and
+gitlinks for separately stored children. An ordinary clone still leaves their
+content unpopulated; use recursive clone or initialise the recorded modules.
+Independent child clones remain supported. Uncreated or empty child stores
+stay pending until they can provide a usable commit.
 
 Shared-repository projects are different: their files are already in the same
 clone at the repository paths. They do not need separate clones or submodules.
@@ -426,10 +430,11 @@ application implementation is described below.
 
 ## 9. Storage-association implementation and rollout
 
-Implemented in the working tree on 28 November 2026. No schema rebuild or DDL
+Implemented on 28 November 2026 and deployed to remote development on
+29 November 2026. No schema rebuild or DDL
 change is required: the existing `project_repository` and `config` tables hold
-the associations and their initial-use/audit metadata. This statement does not
-mean the code or backfill has been deployed to any operational instance.
+the associations and their initial-use/audit metadata. Deployment validation
+previewed the report without applying legacy backfill.
 
 ### 9.1 Implemented behaviour and provisional policy defaults
 
@@ -479,8 +484,10 @@ now reached through a different family.
 
 ### 9.2 Existing installations and restored older backups
 
-1. Take a coordinated database and Git/LFS backup. Do not rebuild the database
-   merely to enable this feature.
+1. For an installation whose data must be preserved, take a coordinated
+   database and Git/LFS backup. The dedicated disposable development testbed
+   needs no precautionary backup. Do not rebuild a database merely to enable
+   this feature.
 2. Deploy/test through the normal VM, remote dev, then authorised live sequence.
    Avoid concurrent project restructuring during the initial review.
 3. As an administrator, open **Manage Project → Repository → Review Storage
@@ -550,10 +557,10 @@ See [Testing](../TESTING.md) for the final regression results and commands.
 
 ## 10. Managed submodule implementation — 29 November 2026
 
-Implemented in the working tree; deployment and the owner's policy review remain
-separate. No schema change or rebuild is required. The initial policy follows
-the recommendation presented to the owner: automatic repository-list updates,
-with explicit refresh of existing version selections. No child push advances
+Implemented and deployed to remote development on 29 November 2026; live
+deployment remains separate. No schema change or rebuild is required. The
+initial policy follows the recommendation presented to the owner: automatic
+repository-list updates, with explicit refresh of existing version selections. No child push advances
 an existing parent pin.
 
 ### Operator workflow

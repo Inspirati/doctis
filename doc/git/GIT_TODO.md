@@ -20,12 +20,19 @@ Status: ☐ todo · ◐ in progress · ⊘ explicitly deferred · ☑ done
 
 ## Project hierarchy, repository associations and workspaces — ◐ in progress
 
-**Raised 2026-11-26; storage associations implemented in the working tree
-2026-11-28; submodule automation implemented in the working tree
-2026-11-29. Recursive package export remains deferred.**
+**Raised 2026-11-26; storage associations implemented 2026-11-28 and submodule
+automation implemented 2026-11-29. Both are deployed to remote development;
+comprehensive remote testing is planned. Recursive package export remains deferred.**
 Full proposal, migration requirements, acceptance scenarios and the related
 submodule/workspace options are recorded in
 [Project hierarchy and repository linkage](PROJECT_REPOSITORY_LINKAGE_PLAN.md).
+
+- ☐ Execute the [remote development test campaign](PROJECT_REPOSITORY_TEST_PLAN.md)
+  for storage associations and managed submodules: actual writes/recursive
+  checkouts, legacy evidence, access controls, concurrency, bounded failures,
+  retention, restore and scale. The testbed is disposable and needs no
+  precautionary backup. Record deterministic server-side tests needing a
+  development-only helper separately from tests supported by existing pages.
 
 - ☑ Implement persistent project-to-repository associations established when
   Git storage is first used. Adding/unlinking parents must then preserve the

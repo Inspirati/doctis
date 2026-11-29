@@ -5,7 +5,8 @@ what each one covers, when to reach for it, and how to run it. It is a map,
 not a tutorial — each section links to the authoritative source (script
 `--help`, source file, or a design doc) for full detail.
 
-All commands run **locally on the native development VM** (`10.0.0.109`),
+Unless a section specifies a remote target, commands run **locally on the
+native development VM** (`10.0.0.109`),
 whose nginx serves the running clone at `/var/www/html/doctis` as
 `http://10.0.0.109/doctis/`. See [CLAUDE.md](../CLAUDE.md)'s Development
 Environment section and [DEV-SETUP.md](../DEV-SETUP.md). Deploy a change to
@@ -1016,6 +1017,12 @@ divergence) before considering the change verified.
 
 
 ### Managed submodules
+
+For the comprehensive remote development campaign, follow
+[Project repository association and submodule test plan](git/PROJECT_REPOSITORY_TEST_PLAN.md).
+It covers destructive tests on the dedicated testbed, real HTTP/Git/LFS
+workflows, deterministic failure support, evidence and completion criteria.
+No precautionary backup of that disposable testbed is required.
 
 `RepositorySubmoduleTest` uses disposable project/repository rows and temporary
 Git stores. Run it with the isolated database setup above; it must not use an
