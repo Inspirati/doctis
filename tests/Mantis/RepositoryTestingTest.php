@@ -150,4 +150,28 @@ class RepositoryTestingTest extends MantisCoreBase {
 		$this->assertCount( 13, $t_result );
 		foreach( $t_result as $t_digest ) { $this->assertMatchesRegularExpression( '/^[a-f0-9]{64}$/D', $t_digest ); }
 	}
+
+	public function testNonRegularModulesFaultPreservesTheOriginalTree(): void {
+		$t_project = $this->project();
+		$t_repository = repository_create( 'Synthetic modules fault', $t_project );
+		repository_ensure_on_disk( $t_repository );
+		$t_bare = repository_bare_path( $t_repository );
+		$t_blob = trim( repository_submodule_git( $t_bare, array( 'hash-object', '-w', '--stdin' ), 'ordinary fixture file' ) );
+		$t_tree = trim( repository_submodule_git( $t_bare, array( 'mktree' ), '100644 blob ' . $t_blob . "\tREADME.txt\n" ) );
+		$t_env = array( 'GIT_AUTHOR_NAME' => 'Fixture', 'GIT_COMMITTER_NAME' => 'Fixture',
+			'GIT_AUTHOR_EMAIL' => 'fixture@example.invalid', 'GIT_COMMITTER_EMAIL' => 'fixture@example.invalid' );
+		$t_head = trim( repository_submodule_git( $t_bare, array( 'commit-tree', $t_tree ), 'Initial fixture', $t_env ) );
+		list( $t_branch ) = repository_submodule_head( $t_bare );
+		repository_submodule_git( $t_bare, array( 'update-ref', $t_branch, $t_head ) );
+		try {
+			$t_fault = repository_testing_action( 'nonregular_modules', array( 'run' => $this->run['id'], 'project' => $t_project ) );
+			$this->assertSame( $t_head, $t_fault['before'] );
+			$this->assertSame( 'ordinary fixture file', repository_submodule_git( $t_bare, array( 'show', 'HEAD:README.txt' ) ) );
+			$this->assertStringStartsWith( '120000 blob ', repository_submodule_git( $t_bare, array( 'ls-tree', 'HEAD', '.gitmodules' ) ) );
+			$this->expectExceptionMessage( 'gitmodules_not_regular' );
+			repository_submodule_reconcile_store( $t_repository, array(), false, true );
+		} finally {
+			repository_submodule_git( $t_bare, array( 'update-ref', $t_branch, $t_head ) );
+		}
+	}
 }

@@ -271,6 +271,8 @@ class Campaign:
         if auth and self.state.get('token'):
             encoded = base64.b64encode((self.credentials['username']+':'+self.state['token']).encode()).decode()
             settings.append(('http.'+origin+'.extraHeader','Authorization: Basic '+encoded))
+        if self.state.get('run'):
+            settings.append(('http.'+origin+'.extraHeader','X-Doctis-Test-Run: '+self.state['run']))
         env['GIT_CONFIG_COUNT'] = str(len(settings))
         for index,(key,value) in enumerate(settings):
             env['GIT_CONFIG_KEY_'+str(index)] = key

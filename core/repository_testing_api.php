@@ -282,6 +282,19 @@ function repository_testing_action( string $p_action, array $p_args ): array {
 	}
 	$t_id = repository_id_for_project( $t_project );
 	$t_bare = repository_testing_store( $t_state, $t_id );
+	if( $p_action === 'nonregular_modules' ) {
+		list( $t_branch, $t_head ) = repository_submodule_head( $t_bare );
+		$t_entries = repository_submodule_git( $t_bare, array( 'ls-tree', '-z', $t_head ) );
+		$t_entries = array_filter( explode( "\0", $t_entries ), static fn( $p_entry ) => $p_entry !== '' && substr( $p_entry, -12 ) !== "\t.gitmodules" );
+		$t_blob = trim( repository_submodule_git( $t_bare, array( 'hash-object', '-w', '--stdin' ), '__synthetic_target__' ) );
+		$t_entries[] = '120000 blob ' . $t_blob . "\t.gitmodules";
+		$t_tree = trim( repository_submodule_git( $t_bare, array( 'mktree', '-z' ), implode( "\0", $t_entries ) . "\0" ) );
+		$t_env = array( 'GIT_AUTHOR_NAME' => 'Repository test', 'GIT_COMMITTER_NAME' => 'Repository test',
+			'GIT_AUTHOR_EMAIL' => 'repository-test@example.invalid', 'GIT_COMMITTER_EMAIL' => 'repository-test@example.invalid' );
+		$t_sha = trim( repository_submodule_git( $t_bare, array( 'commit-tree', $t_tree, '-p', $t_head ), 'Synthetic invalid modules type', $t_env ) );
+		repository_submodule_git( $t_bare, array( 'update-ref', $t_branch, $t_sha, $t_head ) );
+		return array( 'before' => $t_head, 'sha' => $t_sha );
+	}
 	if( $p_action === 'remove_store' ) { return repository_remove( $t_id, !empty( $p_args['force'] ) ); }
 	if( $p_action === 'lfs_fault' || $p_action === 'lfs_repair' ) {
 		require_api( 'git_lfs_api.php' );
