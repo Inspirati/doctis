@@ -19,7 +19,8 @@ def evidence(c, name, value):
 
 
 def run_case(c, key, fn):
-    if c.results['cases'][key]['status']=='Pass':
+    if getattr(c.args,'only_case',[]) and key not in c.args.only_case:return
+    if c.results['cases'][key]['status']=='Pass' and key not in getattr(c.args,'repeat_case',[]):
         print(key,'already passed',flush=True)
         return
     try:
@@ -300,7 +301,7 @@ def association(c):
         legacy=c.project('LegacyUnique',a);did=c.document('LegacyUnique',legacy);c.upload(did,'legacy.txt',b'unique legacy content')
         c.client.helper('legacy',project=legacy)
         p=c.client.page('manage_repo_associations_page.php');stale=p.form(field='report_fingerprint')
-        c.project('StaleReportChange');before=snapshot(c)
+        c.project('StaleReportChange-'+secrets.token_hex(3));before=snapshot(c)
         rejected(c,lambda:c.client.submit(stale))
         c.check(snapshot(c)==before,'Stale batch report changed neither associations nor Git')
         p=c.client.page('manage_repo_associations_page.php');c.client.submit(p.form(field='report_fingerprint'))
@@ -530,6 +531,7 @@ def conflicts(c):
             c.git('-C',p,'reset','--hard',base)
             c.git('-C',p,'push','--force','origin','HEAD')
     evidence(c,'composition-conflicts',outcomes)
+    c.client.helper('gc',project=parent)
     c.note('Eight deliberate conflicts were refused: file/directory overlaps, reserved section name, duplicate key/path, altered managed path, missing gitlink and non-regular configuration. Each kept the pushed parent tip; source fixture restored after every variant.')
 
 
@@ -656,6 +658,932 @@ def versions(c):
         c.check(c.client.helper('details',project=a)==docs,'Repeated operations create no document versions/history')
         c.note('Three no-change Retry/Refresh pairs left complete graph/audit/ref snapshots and document versions/history unchanged.')
     run_case(c,'VER-10',ver10)
+
+
+def api_headers(c):
+    import base64
+    return {'Authorization':'Basic '+base64.b64encode((c.credentials['username']+':'+c.token()).encode()).decode()}
+
+
+def lfs_batch(c, repo, operation, oid, size):
+    r=c.client.request('POST',repo['url']+'/info/lfs/objects/batch',headers=api_headers(c),
+        json={'operation':operation,'transfers':['basic'],'objects':[{'oid':oid,'size':size}]})
+    assert r.status_code==200
+    obj=r.json()['objects'][0]
+    for action in obj.get('actions',{}).values():c.client.verify_url(action['href'])
+    return obj
+
+
+def lfs_fixture(c):
+    if c.state.get('lfs_fixture'):return c.state['lfs_fixture']
+    parent=c.project('LfsParent');child=c.project('LfsChild',parent)
+    rp=c.own_store('LfsParent',parent);rc=c.own_store('LfsChild',child,'source')
+    payload=b'Doctis synthetic LFS payload\x00'+bytes(range(256))*16
+    oid=hashlib.sha256(payload).hexdigest();obj=lfs_batch(c,rc,'upload',oid,len(payload))
+    if 'upload' in obj.get('actions',{}):
+        r=c.client.request('PUT',obj['actions']['upload']['href'],headers=api_headers(c),data=payload);assert r.status_code in (200,201)
+        r=c.client.request('POST',obj['actions']['verify']['href'],headers=api_headers(c),json={'oid':oid,'size':len(payload)});assert r.status_code==200
+    p=c.clone('lfs-source',rc)
+    pointer='version https://git-lfs.github.com/spec/v1\noid sha256:'+oid+'\nsize '+str(len(payload))+'\n'
+    (p/'.gitattributes').write_text('*.bin filter=lfs diff=lfs merge=lfs -text\n')
+    c.git('-C',p,'add','.gitattributes');sha=c.commit(p,'fixture.bin',pointer)
+    consumer=c.project('LfsRegistration',child)
+    c.client.request('GET','set_project.php',params={'project_id':consumer,'ref':'dwg_create_page.php'})
+    page=c.client.page('dwg_create_page.php?project_id='+str(consumer)+'&git_path=fixture.bin')
+    r=c.client.submit(page.form('dwg_create.php'),{'dwg_title':c.state['prefix']+'-LfsRegistered','description':'Synthetic LFS fixture','git_path':'fixture.bin'})
+    match=re.search(r'dwg_view.php\?id=(\d+)',r.url) or next(re.search(r'dwg_view.php\?id=(\d+)',a.attrs.get('href','')) for a in Page(r.text).root.all('a') if re.search(r'dwg_view.php\?id=(\d+)',a.attrs.get('href','')))
+    did=int(match[1]);c.state['documents']['LfsRegistered']=did
+    result={'parent':parent,'child':child,'consumer':consumer,'parent_store':rp,'store':rc,'oid':oid,'size':len(payload),'sha':sha,'document':did}
+    c.state['lfs_fixture']=result;c.save();return result
+
+
+def lfs_fetch(c,alias,repo,oid,expect_success=True):
+    p=c.clone(alias,repo)
+    gitdir=Path(c.git('-C',p,'rev-parse','--absolute-git-dir').stdout.strip());obj=gitdir/'lfs/objects'/oid[:2]/oid[2:4]/oid
+    if obj.exists():obj.unlink()
+    result=c.git('-C',p,'lfs','fetch','origin','HEAD',check=False)
+    if expect_success:
+        assert result.returncode==0,result.stderr
+        assert obj.is_file() and hashlib.sha256(obj.read_bytes()).hexdigest()==oid
+    return result,obj
+
+
+def integration(c):
+    f=lfs_fixture(c)
+    def int01():
+        before=c.download(f['document']);c.check(hashlib.sha256(before).hexdigest()==f['oid'],'Doctis downloads LFS payload rather than pointer')
+        _,obj=lfs_fetch(c,'lfs-normal-client',f['store'],f['oid']);c.check(obj.read_bytes()==before,'Real Git LFS client obtains identical hashed payload')
+        other=c.project('LfsOther');c.own_store('LfsOther',other)
+        c.link(f['consumer'],other);c.unlink(f['consumer'],f['child']);c.composition(f['parent'],'refresh')
+        c.check(hashlib.sha256(c.download(f['document'])).hexdigest()==f['oid'],'LFS bytes unchanged after reparenting and refresh')
+        c.note('Doctis download and a real git-lfs fetch returned identical SHA-256-verified bytes before/after reparenting and refresh, rather than pointer text.')
+    run_case(c,'INT-01',int01)
+    def int02():
+        p=c.clone('lfs-recursive-client',f['parent_store'],True);module=entry(c,f['parent'],f['store']['id'])[1];child=p/module
+        remote=c.git('-C',child,'remote','get-url','origin').stdout.strip();c.client.verify_url(remote)
+        alias=f['store']|{'url':urljoin(c.client.base,'/git/renamed-lfs-r'+str(f['store']['id'])+'.git')}
+        lfs_batch(c,alias,'download',f['oid'],f['size']);lfs_fetch(c,'lfs-renamed-client',alias,f['oid'])
+        text=(p/'.gitmodules').read_text();c.check(c.state['token'] not in text and 'https://' not in text,'Generated configuration has relative URLs and no token')
+        c.note('Generated relative child URL and renamed cosmetic gateway alias both served authenticated Git/LFS data; module configuration contained no credentials.')
+    run_case(c,'INT-02',int02)
+    def int03():
+        # Put the registration back under the source owner before simulating old metadata.
+        c.link(f['consumer'],f['child'])
+        if c.state['projects'].get('LfsOther'):c.unlink(f['consumer'],c.state['projects']['LfsOther'])
+        c.client.helper('legacy',project=f['consumer']);observed={}
+        for mode in ('missing','truncate','same_size'):
+            try:
+                c.client.helper('lfs_fault',project=f['child'],oid=f['oid'],mode=mode)
+                diag=c.client.helper('diagnose',project=f['consumer']);matching=[x['id'] for x in diag['candidates'] if x['matches']]
+                c.check((f['store']['id'] in matching)==(mode=='same_size'),'Association verifier has documented size/availability boundary for '+mode)
+                r=c.client.request('GET','file_download.php',params={'type':'dwg_primary','id':f['document']})
+                fetched,obj=lfs_fetch(c,'lfs-corrupt-'+mode,f['store'],f['oid'],False)
+                c.check(fetched.returncode!=0,'Real Git LFS client rejects '+mode+' payload')
+                c.check(r.status_code!=200 or hashlib.sha256(r.content).hexdigest()!=f['oid'],'Faulted Doctis response is never mistaken for expected bytes')
+                observed[mode]={'association_matches':matching,'download_status':r.status_code,'download_bytes':len(r.content),'download_hash':hashlib.sha256(r.content).hexdigest(),'lfs_exit':fetched.returncode,'lfs_diagnostic':fetched.stderr}
+            finally:c.client.helper('lfs_repair',project=f['child'],oid=f['oid'])
+        c.assign(f['consumer'],f['store']['id']);c.check(hashlib.sha256(c.download(f['document'])).hexdigest()==f['oid'],'All LFS faults repaired and registered download verified')
+        evidence(c,'lfs-corruption-boundaries',observed)
+        c.note('Missing/truncated/same-size-corrupt payloads were tested and repaired. Association verification rejects absence/size mismatch but accepts same-size corruption; Doctis download does not verify payload hashes. Real Git LFS rejected all three faults. This is a documented integrity boundary, not ensured release retention.')
+    run_case(c,'INT-03',int03)
+    def int04():
+        pid=c.state['projects']['CompositionRoot'];row=entry(c,pid,c.state['repositories']['CompositionChild']['id'])
+        p=c.client.page('dwg_repo_files_page.php?project_id='+str(pid)+'&dir=projects')
+        # Gitlinks are shown as entries, but must never become blob-download/register targets.
+        links=[a.attrs.get('href','') for a in p.root.all('a')]
+        dangerous=[u for u in links if ('dwg_repo_file_download.php?' in u or 'dwg_create_page.php?' in u) and parse_qs(urlparse(u).query).get('path',parse_qs(urlparse(u).query).get('git_path'))==[row[1]]]
+        c.check(not dangerous,'Gitlink has no ordinary blob download or registration control')
+        r=c.client.request('GET','dwg_repo_file_download.php',params={'project_id':pid,'path':row[1]})
+        c.check(r.status_code in (400,404),'Direct gitlink blob download is refused')
+        c.note('Repository browser and direct route refused treating a gitlink as a downloadable/registrable blob. Visual presentation is retained for browser evaluation.')
+    run_case(c,'INT-04',int04)
+    def int05():
+        pid=c.state['projects']['CompositionRoot'];did=c.document('SourceArchiveBoundary',pid)
+        c.client.submit(c.repoform(pid),{'action':'update','source_release_enabled':'on'})
+        p=c.client.page('dwg_source_release_page.php?id='+str(did));c.client.submit(p.form(field='dwg_source_release_token'),{'record_as':'release','git_path':''})
+        data=c.download(did)
+        import io,zipfile
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names=archive.namelist();c.check(any(n.endswith('.gitmodules') for n in names),'Single-repository archive contains recorded composition configuration')
+            c.check(not any(n.endswith(('child.txt','grand.txt')) for n in names),'Archive does not silently expand child repositories')
+        c.note('Current source ZIP retained the parent tree/configuration and normal files while excluding recursive child payloads; it was not presented as a complete recursive release package.')
+    run_case(c,'INT-05',int05)
+    run_case(c,'INT-06',lambda:publish_fixture(c))
+    def int07():
+        # These transport surfaces currently have no existing-file/tree registration API.
+        for endpoint in ('api/rest/documents/'+str(f['document']),'api/soap/mantisconnect.php?wsdl'):
+            headers={'Authorization':c.token()} if '/rest/' in endpoint else {}
+            r=c.client.request('GET',endpoint,headers=headers);c.check(r.status_code==200,'Supported document API discovery endpoint responds')
+        c.note('REST document metadata and SOAP WSDL respond on development. Source inspection confirms neither exposes existing-file/tree registration: REST offers document CRUD and SOAP primary upload/delete. The absent registration operation is not replaced by direct SQL.')
+    run_case(c,'INT-07',int07)
+    def int08():
+        c.check(c.client.helper('schema')==c.state['schema_before'],'All 13 relevant schema digests unchanged during feature operations')
+        original=c.state['snapshot_before']['projects'];current=snapshot(c)['projects']
+        for pid,item in original.items():
+            if item['repository_id'] or item['used']:
+                c.check(current[pid]['repository_id']==item['repository_id'],'Existing established project binding unchanged')
+        c.note('Relevant schema definitions remained unchanged. Established pre-existing bindings survived; only deliberately verified legacy backfill changed an original mapping. No host configuration or licensing gate was introduced.')
+    run_case(c,'INT-08',int08)
+
+
+def publish_fixture(c):
+    pid=c.project('PublicationFixture');did=c.document('PublicationFixture',pid)
+    content=b'# Synthetic publication fixture\n\nControlled Markdown bytes for repository campaign.\n'
+    c.upload(did,'qms-fixture.md',content)
+    page=c.client.page('manage_proj_edit_page.php?project_id='+str(pid))
+    try:form=page.form('manage_proj_publish_update.php')
+    except AssertionError:raise BlockedCase('Development has no approved publishing roots; changing global server configuration is outside the campaign.')
+    targetrow=next(row for row in page.root.all('tr') if row.all('input',name='dwg_publish_target'))
+    root=re.search(r'at or below ([^\s]+)',targetrow.text).group(1).rstrip('.')
+    target=root.rstrip('/')+'/'+c.state['prefix'].lower()
+    url=urljoin(c.client.base,'/site/'+c.state['prefix'].lower()+'/')
+    c.client.submit(form,{'dwg_publish_target':target,'dwg_publish_url':url,'dwg_publish_pdf':'1'})
+    page=c.client.page('dwg_update_page.php?bug_id='+str(did))
+    # Approval changes metadata; it does not create another source-release record.
+    before=c.client.request('GET','api/rest/documents',params={'project_id':pid,'page_size':100},headers={'Authorization':c.token()}).json()
+    c.client.submit(page.form('dwg_update.php'),{'status':'180'})
+    after=c.client.request('GET','api/rest/documents',params={'project_id':pid,'page_size':100},headers={'Authorization':c.token()}).json()
+    ids=lambda value:sorted(int(x['id']) for x in value['documents'])
+    c.check(ids(before)==ids(after),'Approving a document creates no additional release record')
+    c.results['cases']['VER-08']['assertions'].append('Independent approval action retained exactly the same document IDs; it did not cut a release')
+    c.results['cases']['VER-08']['observations'].append('A later real approval action was also compared through REST: no extra release/document appeared.')
+    def publish_and_download():
+        page=c.client.page('dwg_view.php?id='+str(did))
+        form=next(f for f in page.root.all('form') if 'dwg_publish.php' in f.attrs.get('action','') and fields(f).get('action')!='unpublish')
+        c.client.submit(form)
+        page=c.client.page('dwg_view.php?id='+str(did))
+        links=[a.attrs.get('href','') for a in page.root.all('a') if a.attrs.get('href','').startswith(url)]
+        html=next(u for u in links if u.endswith('.html'));pdf=next(u for u in links if u.endswith('.pdf'))
+        r=c.client.request('GET',html);c.check(r.status_code==200 and 'Controlled Markdown bytes' in r.text,'Published HTML contains controlled source text')
+        r=c.client.request('GET',pdf);c.check(r.status_code==200 and r.content.startswith(b'%PDF'),'Configured PDF pipeline returns a valid PDF')
+        return html,pdf
+    first=publish_and_download()
+    parent=c.project('PublicationParent');c.own_store('PublicationParent',parent);c.link(pid,parent);c.composition(parent,'reconcile')
+    c.check(c.download(did)==content,'Published document registration keeps exact Markdown bytes after hierarchy/composition change')
+    second=publish_and_download();c.check(first==second,'Publication URLs stay stable across hierarchy/composition change')
+    c.note('A dedicated fixture site published approved controlled Markdown to HTML and PDF, before/after hierarchy and composition changes. Exact source bytes and page/PDF URLs remained stable; approval created no separate release record.')
+
+
+def failures(c):
+    from concurrent.futures import ThreadPoolExecutor
+    a=c.state['projects']['FamilyA'];b=c.state['projects']['FamilyB'];ra=c.state['repositories']['FamilyA']
+    def upload_form(cl,did):return cl.page('dwg_view.php?id='+str(did)).form('dwg_primary_file_update.php')
+    def upload(cl,form,name,data):return cl.submit(form,files={'primary_document_file':(name,data,'text/plain')})
+    def fail01():
+        pid=c.project('ConcurrentFirst',a);d1=c.document('ConcurrentFirst1',pid);d2=c.document('ConcurrentFirst2',pid)
+        cl1=independent(c);cl2=independent(c,'developer');f1=upload_form(cl1,d1);f2=upload_form(cl2,d2);timings={}
+        c.client.helper('fault',project=pid,point='first_use',mode='delay',milliseconds=15000)
+        def writer(cl,form,name,data):
+            timings[name]={'start':time.monotonic()}
+            r=upload(cl,form,name,data);timings[name]['end']=time.monotonic();return r
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                one=pool.submit(writer,cl1,f1,'admin.txt',b'admin concurrent');hit=await_fault(c)
+                two=pool.submit(writer,cl2,f2,'developer.txt',b'developer concurrent');one.result();two.result()
+            s=snapshot(c)
+            c.check(bound(c,pid,s)==ra['id'] and len(s['projects'][str(pid)]['audit'])==1,'Concurrent users establish exactly one binding and audit')
+            c.check(c.download(d1)==b'admin concurrent' and c.download(d2)==b'developer concurrent','Both concurrent writes survive')
+            c.check(timings['developer.txt']['start']<timings['admin.txt']['end'],'Independent-user requests actually overlapped')
+            evidence(c,'concurrent-first-use',{'timings':timings,'barrier':hit})
+            c.note('Administrator and developer uploads overlapped at a recorded first-use barrier. One binding/audit was saved and both documents downloaded exact bytes.')
+        finally:c.client.helper('fault_clear')
+    run_case(c,'FAIL-01',fail01)
+    def fail02():
+        pid=c.project('RaceReparent',a);did=c.document('RaceReparent',pid);writer=independent(c);mover=independent(c)
+        form=upload_form(writer,did)
+        c.client.helper('fault',project=pid,point='before_store',mode='delay',milliseconds=15000)
+        times={}
+        def write():
+            times['write_start']=time.monotonic();r=upload(writer,form,'race.txt',b'write before reparent');times['write_end']=time.monotonic();return r
+        def move():
+            times['move_start']=time.monotonic()
+            p=mover.page('manage_proj_edit_page.php?project_id='+str(b));mover.submit(p.form('manage_proj_subproj_add.php'),{'subproject_id':pid,'inherit_parent':'on'})
+            times['move_end']=time.monotonic()
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                w=pool.submit(write);hit=await_fault(c);m=pool.submit(move);w.result();m.result()
+            c.unlink(pid,a)
+            c.check(bound(c,pid)==ra['id'] and c.download(did)==b'write before reparent','Completed first write retains its store through racing reparent')
+            c.check(times['move_start']<times['write_end'],'Write and hierarchy requests actually overlap')
+            evidence(c,'first-use-reparent-race',{'timings':times,'barrier':hit})
+            c.note('A first upload paused after binding while an independent session added another parent. The hierarchy action waited consistently; unlinking the old parent retained the completed write/store.')
+        finally:c.client.helper('fault_clear')
+    run_case(c,'FAIL-02',fail02)
+    def fail03():
+        pid=c.state['projects']['CompositionRoot'];child=c.state['projects']['CompositionChild'];repo=c.state['repositories']['CompositionRoot'];cr=c.state['repositories']['CompositionChild']
+        cp=c.clone('race-child-tip',cr);sync(c,cp);c.commit(cp,'race-prerequisite.txt','new child requiring refresh')
+        p=c.clone('race-parent-writer',repo);sync(c,p)
+        worker=independent(c);form=worker.page('manage_repo_submodules_page.php?project_id='+str(pid)).form(field='fingerprint')
+        c.client.helper('fault',project=pid,point='before_publish',mode='delay',milliseconds=15000)
+        times={}
+        def update():
+            times['composition_start']=time.monotonic();r=worker.submit(form,{'action':'refresh'});times['composition_end']=time.monotonic();return r
+        def push():
+            times['push_start']=time.monotonic();sha=c.commit(p,'racing-parent.txt','winning real parent push');times['push_end']=time.monotonic();return sha
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                action=pool.submit(update);hit=await_fault(c);write=pool.submit(push);response=action.result();winner=write.result()
+            c.git('-C',p,'fetch','origin');tip=c.git('-C',p,'rev-parse','origin/HEAD').stdout.strip()
+            c.check(c.git('-C',p,'show',tip+':racing-parent.txt').stdout=='winning real parent push','Racing parent push content survives compare-and-swap conflict')
+            c.check(times['push_start']<times['composition_end'],'Git push overlapped the recorded ref-update barrier')
+            c.check('blocked' in response.text.lower() or 'stale' in response.text.lower() or 'cannot lock ref' in response.text,'Composition reports the concurrent ref conflict')
+            c.composition(pid,'reconcile');c.composition(pid,'refresh')
+            evidence(c,'parent-push-cas-race',{'timings':times,'barrier':hit,'winning_push':winner,'observed_tip':tip})
+            c.note('A real parent Git push overlapped the publisher ref-update barrier. CAS reported conflict, preserved the winning file, and Retry/Refresh recovered from the new parent tip.')
+        finally:c.client.helper('fault_clear')
+    run_case(c,'FAIL-03',fail03)
+    def fail04():
+        pid=c.state['projects']['CompositionRoot'];one=independent(c);two=independent(c)
+        f1=one.page('manage_repo_submodules_page.php?project_id='+str(pid)).form(field='fingerprint')
+        f2=two.page('manage_repo_submodules_page.php?project_id='+str(pid)).form(field='fingerprint')
+        with ThreadPoolExecutor(2) as pool:
+            r1=pool.submit(one.submit,f1,{'action':'reconcile'});r2=pool.submit(two.submit,f2,{'action':'reconcile'});r1.result();r2.result()
+        c.check(not c.composition(pid)['blocked'],'Concurrent no-change actions leave valid composition')
+        c.note('Independent sessions submitted concurrent reconciliations; both completed with a valid composition and unchanged pins. No malformed tree or duplicate section appeared.')
+    run_case(c,'FAIL-04',fail04)
+    def fail05():
+        pid=c.project('ThreeWayParent');child=c.project('ThreeWayChild');rp=c.own_store('ThreeWayParent',pid);rc=c.own_store('ThreeWayChild',child,'source')
+        cp=c.clone('three-way-child',rc);first=c.commit(cp,'child.txt','three-way first');c.link(child,pid)
+        baseline=c.clone('three-way-parent',rp);old=head(c,baseline)
+        reviewed=c.commit(cp,'child.txt','three-way reviewed')
+        writer=independent(c);mover=independent(c)
+        form=writer.page('manage_repo_submodules_page.php?project_id='+str(pid)).form(field='fingerprint')
+        page=mover.page('manage_proj_edit_page.php?project_id='+str(pid))
+        unlink=next(a.attrs['href'] for a in page.root.all('a') if 'manage_proj_subproj_delete.php?' in a.attrs.get('href','') and parse_qs(urlparse(a.attrs['href']).query).get('subproject_id')==[str(child)])
+        c.client.helper('fault',project=pid,point='before_publish',mode='delay',milliseconds=15000);times={}
+        def refresh():
+            times['refresh_start']=time.monotonic();r=writer.submit(form,{'action':'refresh'},healthy=False);times['refresh_end']=time.monotonic();return r
+        def push():
+            times['push_start']=time.monotonic();sha=c.commit(cp,'child.txt','three-way later');times['push_end']=time.monotonic();return sha
+        def remove():
+            times['unlink_start']=time.monotonic();r=mover.request('GET',unlink);times['unlink_end']=time.monotonic();return r
+        try:
+            with ThreadPoolExecutor(3) as pool:
+                update=pool.submit(refresh);hit=await_fault(c);write=pool.submit(push);removal=pool.submit(remove)
+                result=update.result();later=write.result();unlinked=removal.result()
+            c.check(result.status_code in (200,400) and unlinked.status_code==200,'Overlapping actions return consistent success or stale refusal')
+            c.check(times['push_start']<times['refresh_end'] and times['unlink_start']<times['refresh_end'],'All three requests overlap the recorded barrier')
+            c.check(not c.composition(pid)['entries'],'Final unlinked topology has no managed child entry')
+            restore=c.clone('three-way-old-baseline',rp);c.git('-C',restore,'checkout','--detach',old);c.init_submodules(restore)
+            c.check(next((restore/'projects').rglob('child.txt')).read_text()=='three-way first','Old immutable baseline still recovers original child after three-way race')
+            evidence(c,'three-way-race',{'times':times,'barrier':hit,'baseline':old,'first':first,'reviewed':reviewed,'later':later})
+            c.note('Child push and unlink overlapped a delayed reviewed Refresh in three independent sessions. Final topology was unlinked and the original recursive baseline still recovered its original bytes; timings/barrier recorded.')
+        finally:c.client.helper('fault_clear')
+    run_case(c,'FAIL-05',fail05)
+    def write_failure(key,point):
+        pid=c.project(key,a);did=c.document(key,pid)
+        c.client.helper('fault',project=pid,point=point,mode='throw')
+        try:
+            try:c.upload(did,'failed.txt',b'retry fixture bytes')
+            except AssertionError:pass
+            else:raise AssertionError('Injected failure did not interrupt upload')
+            status=c.client.helper('fault_status');c.check(bool(status.get('hit')),'Named write boundary actually reached')
+            s=snapshot(c);c.check(bound(c,pid,s)==ra['id'],'Failed write retains its established storage association')
+            if point=='after_store':
+                details=c.client.helper('details',project=pid);c.check(not details['dwg_primary_file'],'Git completed before database primary registration')
+            c.link(pid,b);c.unlink(pid,a);c.upload(did,'failed.txt',b'retry fixture bytes')
+            c.check(bound(c,pid)==ra['id'] and c.download(did)==b'retry fixture bytes','Retry after reparent uses saved store and restores registration')
+            c.note('Injected '+point+' failure reached the intended boundary. The binding survived; reparenting did not redirect retry, which produced a readable registration in the original store.')
+        finally:c.client.helper('fault_clear')
+    run_case(c,'FAIL-06',lambda:write_failure('BeforeGitFailure','before_store'))
+    run_case(c,'FAIL-07',lambda:write_failure('AfterGitFailure','after_store'))
+    def fail08():
+        ids=[]
+        for name in ('AuditBatchOne','AuditBatchTwo'):
+            pid=c.project(name,a);d=c.document(name,pid);c.upload(d,name+'.txt',name.encode());c.client.helper('legacy',project=pid);ids.append(pid)
+        p=c.client.page('manage_repo_associations_page.php');form=p.form(field='report_fingerprint');before=snapshot(c)
+        c.client.helper('fault',project=ids[1],point='audit',mode='throw')
+        try:
+            try:c.client.submit(form)
+            except AssertionError:pass
+            else:raise AssertionError('Backfill audit injection did not fail')
+            c.check(bool(c.client.helper('fault_status').get('hit')),'Second project audit failure reached after first batch item')
+            c.check(snapshot(c)==before,'Entire batch association/audit writes rolled back together')
+            p=c.client.page('manage_repo_associations_page.php');c.client.submit(p.form(field='report_fingerprint'))
+            c.check(all(bound(c,pid)==ra['id'] for pid in ids),'Fresh retry applies both verified rows')
+            c.note('Failure in the second backfill audit rolled back the whole batch and audits; a fresh review/retry saved both verified associations.')
+        finally:c.client.helper('fault_clear')
+    run_case(c,'FAIL-08',fail08)
+    def fail09():
+        p=c.project('OuterTransactionParent');child=c.project('OuterTransactionChild')
+        c.own_store('OuterTransactionParent',p);c.own_store('OuterTransactionChild',child)
+        result=c.client.helper('transaction',project=child,parent=p,commit=False)
+        c.check(result['before']==result['after'],'Outer rollback restores graph/audits/refs with no Git publication')
+        result=c.client.helper('transaction',project=child,parent=p,commit=True)
+        c.check(p in result['after']['projects'][str(child)]['parents'],'Committed outer transaction saves relationship')
+        c.composition(p,'reconcile');c.check(not c.composition(p)['blocked'],'Safe later retry processes committed topology')
+        c.note('Outer transaction rollback left graph, audits and refs unchanged; committed relationship remained visible and a later Retry processed it safely.')
+    run_case(c,'FAIL-09',fail09)
+    def fail10():
+        pid=c.project('PublishFailureParent');child=c.project('PublishFailureChild')
+        rp=c.own_store('PublishFailureParent',pid);rc=c.own_store('PublishFailureChild',child)
+        p=c.clone('publish-failure-child',rc);c.commit(p,'child.txt','surviving content')
+        c.client.helper('fault',project=pid,point='before_publish',mode='throw')
+        try:
+            c.link(child,pid);c.check(bool(c.client.helper('fault_status').get('hit')),'Bounded publication failure fired')
+            s=snapshot(c);c.check(pid in s['projects'][str(child)]['parents'],'Already-saved hierarchy stays visible after Git publication failure')
+            c.composition(pid,'reconcile');c.check(bool(c.composition(pid)['entries']),'Retry repairs pending composition after one-shot failure')
+            c.note('One-shot ref-publication failure preserved the saved hierarchy and prior child bytes. Retry repaired the pending composition without host permission/configuration changes.')
+        finally:c.client.helper('fault_clear')
+    run_case(c,'FAIL-10',fail10)
+    def fail11():
+        import requests
+        alias='DisconnectedUpload-'+secrets.token_hex(3)
+        pid=c.project(alias,a);did=c.document(alias,pid)
+        worker=independent(c);form=upload_form(worker,did);data=fields(form)
+        url=urljoin(worker.base,form.attrs['action']);worker.verify_url(url)
+        c.client.helper('fault',project=pid,point='after_store',mode='delay',milliseconds=15000)
+        def disconnect():
+            try:
+                worker.session.post(url,data=data,files={'primary_document_file':('disconnect.txt',b'disconnected request bytes','text/plain')},headers={'X-Doctis-Test-Run':c.state['run']},timeout=(20,2),allow_redirects=False)
+            except requests.Timeout:return 'Client timed out and disconnected'
+            raise AssertionError('Client did not disconnect during bounded delay')
+        try:
+            with ThreadPoolExecutor(1) as pool:
+                request=pool.submit(disconnect);hit=await_fault(c);outcome=request.result()
+            deadline=time.monotonic()+25;completed=False
+            while time.monotonic()<deadline:
+                details=c.client.helper('details',project=pid)
+                if details['dwg_primary_file']:completed=True;break
+                time.sleep(1)
+            before=snapshot(c)
+            if not completed:c.upload(did,'disconnect.txt',b'disconnected request bytes')
+            after=snapshot(c)
+            c.check(c.download(did)==b'disconnected request bytes','Retry after lost response restores/retains exact bytes')
+            c.check(before['repositories']==after['repositories'],'Identical retry creates no extra Git commit/ref')
+            details=c.client.helper('details',project=pid);c.check(len(details['dwg_primary_file'])==1 and not details['dwg_primary_draft'],'Reconnect/retry does not duplicate primary or Draft registration')
+            evidence(c,'disconnect-outcome',{'client':outcome,'barrier':hit,'server_completed_before_retry':completed})
+            # Consumed tokens and logged-out sessions are independently refused.
+            cl=independent(c);f=cl.page('manage_repo_submodules_page.php?project_id='+str(c.state['projects']['CompositionRoot'])).form(field='fingerprint')
+            cl.submit(f,{'action':'reconcile'});r=cl.submit(f,{'action':'reconcile'},healthy=False);c.check(r.status_code in (400,403),'Consumed CSRF token is refused')
+            cl.request('GET','logout_page.php');r=cl.submit(f,{'action':'reconcile'},healthy=False);c.check(r.status_code==403 or 'login' in r.url,'Expired login cannot continue management request')
+            c.note('Client disconnected during the after-Git barrier. After reconnect, completed server work was verified instead of blindly re-uploaded; only absent registration requires resubmission. One primary, no duplicate Draft and no extra Git commit remained. Consumed CSRF and logged-out session requests were refused.')
+        finally:
+            # Mantis logout rotates this account's cookie string for every session.
+            c.client.login();c.client.run=c.state['run'];c.client.helper('fault_clear')
+    run_case(c,'FAIL-11',fail11)
+    def fail12():
+        # FAIL-01/02 record actual waiting behind a bounded lock holder; prove another operation still proceeds.
+        c.check(c.results['cases']['FAIL-01']['status']=='Pass' and c.results['cases']['FAIL-02']['status']=='Pass','Recorded lock-wait/overlap cases passed')
+        p=c.project('AfterLockRelease');did=c.document('AfterLockRelease',p);c.upload(did,'after.txt',b'after lock release')
+        c.check(c.download(did)==b'after lock release','Subsequent unrelated write has no abandoned association/storage lock')
+        c.note('Recorded 15-second lock-holder cases forced independent requests to wait, then complete. A subsequent unrelated project upload/download succeeded without abandoned locks; timeout limit was not changed.')
+    run_case(c,'FAIL-12',fail12)
+
+
+def role_git(c,role,*args,check=False):
+    import copy
+    user=c.state['users'][role]
+    if not user.get('token'):
+        cl=independent(c,role);page=cl.page('api_tokens_page.php')
+        response=cl.submit(page.form('api_token_create.php'),{'token_name':c.state['prefix']+'-'+role})
+        user['token']=next(n.text.strip() for n in Page(response.text).root.all('div') if n.attrs.get('class')=='well');c.save()
+    client=copy.copy(c);client.credentials=user;client.state={'token':user['token']}
+    return client.git(*args,check=check)
+
+
+def security(c):
+    pid=c.state['projects']['CompositionRoot'];repo=c.state['repositories']['CompositionRoot']
+    def sec01():
+        results={}
+        for role in ('viewer','reporter','developer','manager'):
+            cl=independent(c,role);r=cl.request('GET','dwg_repo_files_page.php',params={'project_id':pid})
+            git=role_git(c,role,'ls-remote',repo['url'])
+            expected=role in ('developer','manager')
+            c.check((r.status_code==200)==expected,'Repository browser follows configured threshold for '+role)
+            c.check((git.returncode==0)==expected,'Git read follows configured threshold for '+role)
+            view=cl.request('GET','manage_proj_edit_page.php',params={'project_id':pid})
+            c.check((view.status_code==200)==(role=='manager'),'Project management threshold preserved for '+role)
+            results[role]={'browser':r.status_code,'git_exit':git.returncode,'manage':view.status_code}
+        evidence(c,'role-matrix',results)
+        c.note('Viewer/reporter were denied repository browse/Git; developer/manager could read. Only manager could open project management. Tests used four real synthetic logins and independent tokens.')
+    run_case(c,'SEC-01',sec01)
+    def sec02():
+        shared=c.state['projects']['CompositionShared'];before=snapshot(c)
+        c.client.submit(c.repoform(shared),{'action':'update','push_policy':'source'})
+        c.check(snapshot(c)['repositories'][str(repo['id'])]['policy']==before['repositories'][str(repo['id'])]['policy'],'Administrator cannot change owner policy through sharing project')
+        manager=independent(c,'manager');page=manager.page('manage_proj_edit_page.php?project_id='+str(pid))
+        c.check(not page.root.all('select',name='push_policy'),'Manager is not offered policy editing')
+        manager.submit(page.form('manage_proj_repo_update.php'),{'action':'update','push_policy':'source'})
+        c.check(snapshot(c)['repositories'][str(repo['id'])]['policy']==before['repositories'][str(repo['id'])]['policy'],'Forged manager policy parameter does not relax store policy')
+        c.note('Sharing-project and non-administrator owner submissions could not relax the underlying store policy; the manager UI did not expose the policy selector.')
+    run_case(c,'SEC-02',sec02)
+    def sec03():
+        for role in ('viewer','reporter','developer','manager'):
+            cl=independent(c,role)
+            for path in ('manage_repo_associations_page.php','manage_git_store_page.php','manage_repository_test_page.php'):
+                r=cl.request('GET',path);c.check(r.status_code==403,role+' denied global administration surface')
+        anon=Client(c.client.base,c.client.host,{})
+        for path in ('manage_repo_associations_page.php','manage_repo_submodules_page.php?project_id='+str(pid)):
+            r=anon.request('GET',path);c.check(r.status_code==403 or 'login' in r.url,'Unauthenticated management request denied')
+        c.note('All four ordinary roles were denied global association/store/test administration; unauthenticated management requests were denied or directed to login.')
+    run_case(c,'SEC-03',sec03)
+    def sec04():
+        before=snapshot(c)
+        for path,data in [('manage_proj_repo_update.php',{'project_id':pid,'action':'create'}),
+                          ('manage_repo_submodules_page.php',{'project_id':pid,'action':'refresh','fingerprint':'invalid'}),
+                          ('manage_repo_associations_page.php',{'report_fingerprint':'invalid'})]:
+            r=c.client.request('POST',path,data=data);c.check(r.status_code in (400,403),'Missing CSRF rejected at '+path)
+        c.check(snapshot(c)==before,'Rejected CSRF requests change no graph, bindings, audits or refs')
+        c.note('Missing-token POSTs to create/assignment handling, composition and backfill were refused. Complete snapshots matched before/after; expired-session behavior is tracked separately in FAIL-11.')
+    run_case(c,'SEC-04',sec04)
+    def sec05():
+        unused=c.project('StaleAssignment');r1=c.state['repositories']['FamilyA'];r2=c.state['repositories']['FamilyB']
+        c.assign(unused,r1['id'])
+        form=c.repoform(unused);confirmation=c.client.submit(form,{'action':'assign','repository_id':r2['id']})
+        c.assign(unused,r2['id']);before=snapshot(c)
+        rejected(c,lambda:c.confirmed(confirmation));c.check(snapshot(c)==before,'Stale assignment confirmation preserves newer binding')
+        preview=c.client.page('manage_repo_submodules_page.php?project_id='+str(pid)).form(field='fingerprint')
+        child=c.project('StaleCompositionChange',pid);c.own_store('StaleCompositionChange',child);before=snapshot(c)
+        rejected(c,lambda:c.client.submit(preview,{'action':'refresh'}));c.check(snapshot(c)==before,'Stale composition preview preserves changed topology')
+        c.unlink(child,pid)
+        c.note('A saved assignment confirmation was refused after another selection, and an old composition preview was refused after topology changed. Newer state was preserved atomically.')
+    run_case(c,'SEC-05',sec05)
+    def sec06():
+        parent=c.project('PrivateParent');child=c.project('PrivateChild');rp=c.own_store('PrivateParent',parent);rc=c.own_store('PrivateChild',child)
+        project_update(c,parent,view_state='50');project_update(c,child,view_state='50')
+        path=c.clone('private-child-seed',rc);c.commit(path,'private.txt','synthetic access fixture')
+        form=c.client.page('manage_proj_edit_page.php?project_id='+str(parent)).form('manage_proj_subproj_add.php')
+        c.client.submit(form,{'subproject_id':child,'inherit_parent':'0'})
+        user=c.state['users']['viewer'];c.client.helper('membership',project=parent,user=user['id'],level=55)
+        target=c.root/'private-viewer-clone'
+        result=role_git(c,'viewer','clone',rp['url'],target)
+        c.check(result.returncode==0,'User with parent membership can clone parent repository')
+        result=role_git(c,'viewer','-C',target,'submodule','update','--init','--recursive')
+        c.check(result.returncode!=0,'Missing child membership prevents recursive transfer')
+        c.client.helper('membership',project=child,user=user['id'],level=55)
+        result=role_git(c,'viewer','-C',target,'submodule','update','--init','--recursive')
+        c.check(result.returncode==0,'Granting child membership makes recursive retry usable')
+        # Revoke only this campaign account's exact token, never another user's.
+        cl=independent(c,'viewer');page=cl.page('api_tokens_page.php')
+        form=next(f for f in page.root.all('form') if 'api_token_revoke.php' in f.attrs.get('action',''))
+        cl.submit(form)
+        c.check(role_git(c,'viewer','ls-remote',rp['url']).returncode!=0,'Revoked synthetic API token stops authenticated Git transfer')
+        user.pop('token',None);c.save()
+        c.note('Parent-only membership allowed parent clone but refused the private child; granting child membership repaired recursive checkout. Revoking that synthetic account token stopped authenticated transfers.')
+    run_case(c,'SEC-06',sec06)
+    def sec07():
+        viewer=c.state['users']['viewer'];developer=c.state['users']['developer']
+        page=c.client.page('manage_user_edit_page.php?user_id='+str(viewer['id']))
+        c.client.submit(page.form('manage_user_update.php'),{'access_level':'55','send_email_notification':'0'})
+        try:
+            name=c.state['prefix']+'-InformationalLicence'
+            page=c.client.page('manage_license_create_page.php');c.client.submit(page.form('manage_license_create.php'),{'name':name,'description':'Synthetic informational access record','status':'10','view_state':'10'})
+            page=c.client.page('manage_license_page.php')
+            link=next(a.attrs['href'] for a in page.root.all('a') if a.text.strip()==name and 'manage_license_edit_page.php?' in a.attrs.get('href',''))
+            lid=int(parse_qs(urlparse(link).query)['license_id'][0]);page=c.client.page(link)
+            c.client.submit(page.form('manage_license_user_add.php'),{'user_id[]':[developer['id']],'access_level':'55'})
+            page=c.client.page(link)
+            did=c.state['documents']['ApprovalBoundary'];c.client.submit(page.form('manage_license_document_add.php'),{'document_id[]':[did]})
+            checks={}
+            for role in ('viewer','developer'):
+                cl=independent(c,role);browser=cl.request('GET','dwg_repo_files_page.php',params={'project_id':pid})
+                download=cl.request('GET','file_download.php',params={'type':'dwg_primary','id':did})
+                git=role_git(c,role,'ls-remote',repo['url'])
+                c.check(browser.status_code==200 and git.returncode==0,'Equal developer-level access remains available regardless of licence record')
+                c.check(download.status_code==200 and download.content==b'unapproved fixture','Informational licence does not gate registered-document download')
+                checks[role]={'browser':browser.status_code,'git':git.returncode,'download':download.status_code}
+            evidence(c,'licence-information-only',{'licence':lid,'roles':checks})
+            c.note('An informational licence was assigned to one of two otherwise equal developer-level accounts and to the document. Licensed and unlicensed users retained identical browser/Git/download access. Temporary global role change was restored.')
+        finally:
+            page=c.client.page('manage_user_edit_page.php?user_id='+str(viewer['id']))
+            c.client.submit(page.form('manage_user_update.php'),{'access_level':'10','send_email_notification':'0'})
+    run_case(c,'SEC-07',sec07)
+    def sec08():
+        p=c.state['projects']['CompositionGrand'];repo=c.state['repositories']['CompositionGrand'];path=c.clone('literal-filenames',repo);sync(c,path)
+        names=('name with spaces.txt','हिन्दी.txt','literal;$(printf data).txt')
+        for name in names:
+            data=('exact bytes for '+name).encode();c.commit(path,name,data)
+            r=c.client.request('GET','dwg_repo_file_download.php',params={'project_id':p,'path':name})
+            c.check(r.status_code==200 and r.content==data,'Accepted filename remains literal data: '+name)
+        before=snapshot(c)
+        for pathvalue in ('../escape.txt','/absolute.txt','bad\nname'):
+            r=c.client.request('GET','dwg_repo_file_download.php',params={'project_id':p,'path':pathvalue})
+            c.check(r.status_code in (400,404),'Invalid traversal/control path refused')
+        c.check(snapshot(c)==before,'Rejected path requests change no repository content')
+        c.note('Spaces, Hindi and shell-metacharacter filenames were pushed/downloaded with exact bytes. Traversal, absolute and control-character inputs were refused without changing Git state.')
+    run_case(c,'SEC-08',sec08)
+
+
+def restore_call(c,action,extra=None,files=None,expect_ok=True):
+    if not getattr(c.client,'restore_form',None):
+        page=c.client.page('manage_git_restore_page.php');c.client.restore_form=page.form(field='manage_git_restore_token')
+    form=c.client.restore_form
+    data={'action':action};data.update(extra or {})
+    r=c.client.submit(form,data,page_url='manage_git_restore_action.php',files=files,healthy=False)
+    # The page form has no action: JSON operations use the supported action endpoint.
+    value=r.json()
+    if expect_ok:assert r.status_code==200 and value.get('ok'),value.get('error')
+    return value
+
+
+def upload_restore(c,path):
+    data=Path(path).read_bytes();state=restore_call(c,'start',{'name':Path(path).name,'size':len(data),'sha256':hashlib.sha256(data).hexdigest()})['state']
+    ticket=state['ticket'];chunk=state['chunk_bytes'];count=(len(data)+chunk-1)//chunk
+    for index,offset in enumerate(range(0,len(data),chunk)):
+        restore_call(c,'upload',{'ticket':ticket,'offset':offset},files={'chunk':('chunk.bin',data[offset:offset+chunk],'application/octet-stream')})
+        if index%20==0:print('Restore upload',index+1,'/',count,flush=True)
+    return ticket
+
+
+def load_sql(c,sql,name,transaction=True):
+    page=c.client.page('manage_db_load_page.php');r=c.client.submit(page.form('manage_db_load_script_action.php'),
+        {'confirm':'LOAD','transaction':'1' if transaction else '0'},files={'script_file':(name,sql,'application/octet-stream')})
+    assert 'Script loaded.' in r.text,'Data loader did not report successful execution'
+    return r
+
+
+def recovery(c):
+    def rec01():
+        pid=c.state['projects']['CompositionChild'];repo=c.state['repositories']['CompositionChild'];p=c.clone('protected-ref-client',repo);sync(c,p)
+        refs=c.git('ls-remote',repo['url'],'refs/doctis/*').stdout.splitlines()
+        c.check(any('/submodules/' in r for r in refs),'Child advertises parent-specific retention refs')
+        target=refs[0].split()[1]
+        c.check(c.git('-C',p,'push','origin','HEAD:'+target,check=False).returncode!=0,'Client cannot update protected Doctis ref')
+        c.check(c.git('-C',p,'push','origin',':'+target,check=False).returncode!=0,'Client cannot delete protected Doctis ref')
+        c.check(c.git('-C',p,'push','origin','HEAD:refs/heads/ordinary-campaign-branch',check=False).returncode==0,'Ordinary permitted branch push still succeeds')
+        c.note('Real client update/delete of protected Doctis refs was refused while an ordinary branch push succeeded; retained child refs were visible.')
+    run_case(c,'REC-01',rec01)
+    def rec02():
+        pid=c.project('RetentionParent');child=c.project('RetentionChild');rp=c.own_store('RetentionParent',pid);rc=c.own_store('RetentionChild',child,'source')
+        p=c.clone('retention-source',rc);first=c.commit(p,'old.txt','retained original');c.link(child,pid)
+        parent=c.clone('retention-parent',rp);baseline=head(c,parent);branch=c.git('-C',p,'branch','--show-current').stdout.strip()
+        c.git('-C',p,'checkout','--orphan','rewritten-history');c.git('-C',p,'rm','-rf','.')
+        newer=c.commit(p,'new.txt','rewritten source history');c.git('-C',p,'push','--force','origin','HEAD:refs/heads/'+branch)
+        c.client.helper('gc',project=child)
+        clean=c.clone('retention-after-server-gc',rp,True)
+        c.check(next((clean/'projects').rglob('old.txt')).read_text()=='retained original','Server prune preserves parent-retained child commit after source rewrite')
+        c.state['retention_fixture']={'parent':pid,'child':child,'parent_store':rp,'store':rc,'old':first,'new':newer,'baseline':baseline};c.save()
+        c.note('Rewrote the child default branch to unrelated history, expired server reflogs and pruned the actual fixture store. A fresh recursive clone still recovered the old parent-retained bytes.')
+    run_case(c,'REC-02',rec02)
+    def rec03():
+        f=c.state['retention_fixture'];before=snapshot(c)['repositories'][str(f['parent_store']['id'])]['head']
+        removed=c.client.helper('remove_retention',project=f['child'],parent=f['parent']);c.check(removed['removed']>0,'Fixture retention ref was actually removed')
+        c.composition(f['parent'],'reconcile');after=snapshot(c)
+        c.check(after['repositories'][str(f['parent_store']['id'])]['head']==before,'Retention repair creates no extra parent commit')
+        refs=after['repositories'][str(f['store']['id'])]['refs'];c.check(f['old'] in refs,'Retry repaired old retention ref')
+        c.unlink(f['child'],f['parent']);c.link(f['child'],f['parent']);c.composition(f['parent'],'refresh')
+        refs=snapshot(c)['repositories'][str(f['store']['id'])]['refs'];c.check(f['old'] in refs and f['new'] in refs,'Old and new retained versions survive unlink and refresh')
+        c.note('Removed a real fixture retention ref, repaired it with Retry without a parent commit, then unlinked/relinked/refreshed and verified retention of both old/new child selections.')
+    run_case(c,'REC-03',rec03)
+    run_case(c,'REC-05',lambda:full_restore(c))
+    run_case(c,'REC-06',lambda:incomplete_restore(c))
+    run_case(c,'REC-07',lambda:legacy_restore(c))
+    def rec08():
+        pid=c.project('RegeneratedParent');child=c.project('RegeneratedChild');rp=c.own_store('RegeneratedParent',pid);rc=c.own_store('RegeneratedChild',child)
+        p=c.clone('regenerated-child',rc);old=c.commit(p,'repeat.txt','regenerated first');c.link(child,pid)
+        initial=c.clone('regenerated-first',rp,True);base=head(c,initial)
+        newer=c.commit(p,'repeat.txt','regenerated second');c.check(entry(c,pid,rc['id'])[2]==old,'Regenerated driver rediscovers IDs and preserves its initial selection')
+        c.composition(pid,'refresh');fresh=c.clone('regenerated-second',rp,True)
+        c.check(next((fresh/'projects').rglob('repeat.txt')).read_text()=='regenerated second','Regenerated baseline reproduces selected newer bytes')
+        c.check(next((initial/'projects').rglob('repeat.txt')).read_text()=='regenerated first','Independent original checkout remains immutable')
+        evidence(c,'regenerated-baseline',{'parent':pid,'child':child,'parent_store':rp['id'],'store':rc['id'],'baseline':base,'old':old,'new':newer})
+        c.note('After restore, a newly generated independent family discovered new runtime IDs/URLs and reproduced initial pinning, explicit refresh and both byte versions without relying on prior fixture IDs or orphaned stores.')
+    run_case(c,'REC-08',rec08)
+    def rec04():
+        pid=c.project('RemovalParent');child=c.project('RemovalChild');rp=c.own_store('RemovalParent',pid);rc=c.own_store('RemovalChild',child)
+        p=c.clone('removal-child',rc);c.commit(p,'retained.txt','deliberate deletion boundary');c.link(child,pid)
+        parent=c.clone('removal-parent',rp);baseline=head(c,parent)
+        refused=c.client.helper('remove_store',project=child,force=False)
+        c.check('retained' in refused['refused'],'Normal repository removal refuses retained historical compositions')
+        result=c.client.helper('remove_store',project=child,force=True);c.check(not result['refused'],'Explicit forced fixture removal completed')
+        historical=c.clone('removal-old-parent',rp);c.git('-C',historical,'checkout','--detach',baseline)
+        try:c.init_submodules(historical)
+        except AssertionError:pass
+        else:raise AssertionError('Deleted child store unexpectedly cloned')
+        c.note('Normal API removal refused the retained child. Explicit forced removal of this dedicated negative fixture made the old recursive checkout fail visibly; no latest-version substitution occurred. This fixture is intentionally destructive and separate from the demonstration.')
+    run_case(c,'REC-04',rec04)
+
+
+def full_restore(c):
+    import gzip
+    # Remove dangling malformed objects left by intentional corruption before archiving.
+    c.client.helper('gc',project=c.state['projects']['ConflictParent'])
+    before=snapshot(c,'recovery-before');schema=c.client.helper('schema')
+    folder=c.root/'recovery';folder.mkdir(mode=0o700,exist_ok=True)
+    for endpoint,name,magic in [('manage_db_backup_download.php','database.sql.gz',b'\x1f\x8b'),('manage_git_backup_download.php','git-lfs.tar.gz',b'\x1f\x8b')]:
+        r=c.client.request('GET',endpoint);c.check(r.status_code==200 and r.content.startswith(magic),'Development '+name+' backup downloaded')
+        p=folder/name;p.write_bytes(r.content);p.chmod(0o600);print('Backup captured',name,len(r.content),'bytes',flush=True)
+    database=(folder/'database.sql.gz').read_bytes();assert b'CREATE TABLE' in gzip.decompress(database)
+    # Validate/upload before any database rebuild, as a recovery test input.
+    ticket=upload_restore(c,folder/'git-lfs.tar.gz');ready=restore_call(c,'inspect',{'ticket':ticket})['state']
+    c.check(ready['phase']=='ready','Full archive validates Git history, LFS hashes and current registered paths')
+    loadpage=c.client.page('manage_db_load_page.php')
+    dbnames=[n.text.strip() for n in loadpage.root.all('code')]
+    c.check('doctis' in dbnames,'Existing rebuild helper targets the actual development database name')
+    page=c.client.page('manage_db_rebuild_page.php');response=c.client.submit(page.form('manage_db_rebuild_action.php'),{'confirm':'REBUILD'},healthy=False)
+    c.check('Database rebuilt successfully.' in response.text,'Supported development database rebuild completed')
+    # Fresh installer account: only this known seed login is used during the reload.
+    c.client.session.cookies.clear();c.client.login('administrator','root')
+    load_sql(c,database,'campaign-database.sql.gz',False)
+    c.client.session.cookies.clear();c.client.login();c.client.run=c.state['run']
+    # Reloading the exact DB content reproduces the validated restore fingerprint.
+    result=restore_call(c,'apply',{'ticket':ticket,'confirm':'RESTORE'})['state']
+    c.check(result['phase']=='complete','Supported Git/LFS restore completed')
+    after=snapshot(c,'recovery-after')
+    c.check(after['projects']==before['projects'] and after['repositories']==before['repositories'],'Graph, associations/audits, refs, policies and selected heads restored exactly')
+    c.check(c.client.helper('schema')==schema,'Rebuild/reload retained actual schema definitions')
+    c.check(hashlib.sha256(c.download(c.state['lfs_fixture']['document'])).hexdigest()==c.state['lfs_fixture']['oid'],'Restored registered LFS bytes match original hash')
+    rp=c.state['repositories']['CompositionRoot'];p=c.clone('restored-current-recursive',rp,True)
+    c.check(bool(list((p/'projects').rglob('child.txt'))),'Restored current recursive checkout works')
+    old=c.clone('restored-old-recursive',rp);c.git('-C',old,'checkout','--detach',c.state['three_level_baseline']['root']);c.init_submodules(old)
+    c.check(next((old/'projects').rglob('grand.txt')).read_text()=='grand version one','Restored old recursive baseline still yields original bytes')
+    c.state['recovery_archive']=str(folder/'git-lfs.tar.gz');c.state['recovery_ticket']=ticket;c.save()
+    evidence(c,'full-restore-result',{'archive_sha256':hashlib.sha256((folder/'git-lfs.tar.gz').read_bytes()).hexdigest(),'report':result['report'],'schema':schema})
+    c.note('Exported development database and Git/LFS test archives, validated them, rebuilt via the supported UI, reloaded through the installer administrator, restored Git/LFS and re-authenticated. Graph/audits/refs/policies/heads/schema matched; registered LFS hash and old/current recursive checkouts passed. No live access or host configuration change.')
+
+
+def incomplete_restore(c):
+    import tarfile
+    fixture=c.state['lfs_fixture'];before=snapshot(c)
+    source=c.root/'recovery/partial-restore-base.tar.gz'
+    response=c.client.request('GET','manage_git_backup_download.php')
+    c.check(response.status_code==200 and response.content.startswith(b'\x1f\x8b'),'Current coherent archive captured for incomplete-set checks')
+    source.write_bytes(response.content);source.chmod(0o600)
+    outcomes={}
+    for mode in ('parent_without_child','missing_lfs_payload'):
+        target=source.parent/(mode+'.tar.gz')
+        removed=0
+        with tarfile.open(source,'r:gz') as original,tarfile.open(target,'w:gz',format=tarfile.GNU_FORMAT) as output:
+            for item in original:
+                name=item.name.removeprefix('./')
+                omit=(name=='repositories/'+fixture['store']['basename']+'.git' or name.startswith('repositories/'+fixture['store']['basename']+'.git/')) if mode=='parent_without_child' else name.endswith('/'+fixture['oid'])
+                if omit:removed+=1;continue
+                output.addfile(item,original.extractfile(item) if item.isfile() else None)
+        target.chmod(0o600);c.check(removed>0,'Incomplete '+mode+' archive actually omits selected fixture data')
+        ticket=upload_restore(c,target)
+        try:
+            result=restore_call(c,'inspect',{'ticket':ticket},expect_ok=False)
+            outcomes[mode]={'removed_entries':removed,'error':result.get('error')};evidence(c,'incomplete-restore-inspections',outcomes)
+            c.check(not result.get('ok'),'Supported restore inspection rejects incomplete '+mode+' set')
+            c.check('repositories' in result.get('error','').lower() if mode=='parent_without_child' else 'lfs' in result.get('error','').lower(),'Inspector identifies missing child repository or LFS dependency')
+        finally:restore_call(c,'cancel',{'ticket':ticket})
+        c.check(snapshot(c)==before,'Rejected incomplete restore leaves installed graph/refs/data unchanged')
+    evidence(c,'incomplete-restore-inspections',outcomes)
+    c.note('Derived two incomplete inputs from the verified backup: the selected fixture parent without its child store, and a missing LFS payload. Supported restore inspection refused both before Apply and identified the missing dependency; installed state remained unchanged. Other stores were carried only to keep the whole-database validator meaningful.')
+
+
+def legacy_restore(c):
+    a=c.state['projects']['FamilyA'];ra=c.state['repositories']['FamilyA']
+    unique=c.project('RestoreLegacyUnique',a);ud=c.document('RestoreLegacyUnique',unique);c.upload(ud,'unique.txt',b'restored unique evidence')
+    missing=c.project('RestoreLegacyMissing',a);md=c.document('RestoreLegacyMissing',missing);c.upload(md,'missing.txt',b'restored missing evidence')
+    copied=c.project('RestoreLegacyCopied');copytarget=c.project('RestoreLegacyCopyTarget')
+    r1=c.own_store('RestoreLegacyCopied',copied);r2=c.own_store('RestoreLegacyCopyTarget',copytarget)
+    cd=c.document('RestoreLegacyCopied',copied);c.upload(cd,'copied.txt',b'restored copied evidence')
+    p=c.clone('restore-copied-client',r1);branch=c.git('-C',p,'branch','--show-current').stdout.strip();c.git('-C',p,'push',r2['url'],'HEAD:refs/heads/'+branch)
+    page=c.client.page('manage_db_backup_page.php');form=page.form('manage_db_snapshot_download.php')
+    offered=[i.attrs.get('value') for i in form.all('input') if i.attrs.get('name')=='tables[]']
+    c.check('project_repository' in offered,'Actual unprefixed association table discovered on supported snapshot form')
+    response=c.client.submit(form,{'tables[]':['project_repository'],'mode':'replace'},healthy=False)
+    c.check(response.status_code==200 and 'REPLACE INTO `project_repository`' in response.text,'Association data snapshot downloaded through supported UI')
+    rows=[(int(p),int(r)) for p,r in re.findall(r'\((\d+),\s*(\d+)\)',response.text)]
+    c.check(bool(rows),'Snapshot association rows parsed using its explicit numeric schema')
+    selected={unique,missing,copied};retained=[row for row in rows if row[0] not in selected]
+    sql='-- Synthetic pre-feature association-data restore\nDELETE FROM `project_repository`;\n'
+    sql+='INSERT INTO `project_repository` (`project_id`,`repository_id`) VALUES '+','.join('('+str(p)+','+str(r)+')' for p,r in retained)+';\n'
+    sql+='DELETE FROM `config` WHERE project_id IN ('+','.join(map(str,sorted(selected)))+") AND config_id IN ('repository_storage_used','repository_association_history');\n"
+    before=snapshot(c)
+    c.client.helper('corrupt_primary',project=missing,document=md,mode='missing_commit')
+    try:
+        load_sql(c,sql.encode(),'older-association-data.sql',True)
+        s=snapshot(c);c.check(all(bound(c,pid,s)==0 for pid in selected),'Restored older fixture has no saved associations for selected projects')
+        for pid in before['projects']:
+            if int(pid) not in selected:c.check(before['projects'][pid]==s['projects'][pid],'Association data reload preserves unrelated project metadata/audits')
+        c.check(sum(x['matches'] for x in c.client.helper('diagnose',project=unique)['candidates'])==1,'Restored unique evidence matches exactly one store')
+        c.check(sum(x['matches'] for x in c.client.helper('diagnose',project=copied)['candidates'])==2,'Restored copied evidence remains ambiguous')
+        c.check(not any(x['matches'] for x in c.client.helper('diagnose',project=missing)['candidates']),'Restored missing commit has no verifiable store')
+        page=c.client.page('manage_repo_associations_page.php');c.client.submit(page.form(field='report_fingerprint'))
+        c.check(bound(c,unique)==ra['id'] and bound(c,copied)==0 and bound(c,missing)==0,'Backfill saves unique restored match while refusing ambiguous/missing cases')
+        c.assign(copied,r1['id']);c.check(c.download(cd)==b'restored copied evidence','Explicit matching selection restores copied fixture')
+    finally:c.client.helper('repair_primary',project=missing,document=md)
+    c.assign(missing,ra['id']);c.check(c.download(ud)==b'restored unique evidence' and c.download(md)==b'restored missing evidence','Repaired older fixture registrations retrieve matching Git bytes')
+    evidence(c,'older-association-restore',{'snapshot_sha256':hashlib.sha256(response.content).hexdigest(),'loaded_sha256':hashlib.sha256(sql.encode()).hexdigest(),'selected_projects':sorted(selected)})
+    c.note('Reloaded a real data-only association snapshot through Load Data as an older fixture lacking three mappings/audits, with matching Git data retained. Backfill restored the unique match, refused copied/missing evidence, and deliberate selection/repair restored readable registrations. Unrelated associations were preserved transactionally.')
+
+
+def percentile(values,fraction):
+    import math
+    import statistics
+    values=sorted(values)
+    if fraction==.5:return statistics.median(values)
+    return values[max(0,min(len(values)-1,math.ceil(len(values)*fraction)-1))]
+
+
+def scale(c):
+    from concurrent.futures import ThreadPoolExecutor
+    def ux01():
+        workloads=[];parent=c.project('ScaleRoot');root_repo=c.own_store('ScaleRoot',parent)
+        root_path=c.clone('scale-root',root_repo)
+        if not (root_path/'scale.txt').exists():c.commit(root_path,'scale.txt','scale root')
+        for target,repositories in ((10,5),(100,20)):
+            began=time.monotonic()
+            for number in range(1,target):
+                # A depth-20 spine plus a shallow/wide set of direct reporters.
+                ancestor=parent if number>min(20,target//2) else c.state['projects'].get('Scale'+str(number-1),parent)
+                pid=c.project('Scale'+str(number),ancestor)
+                if number<repositories:
+                    repo=c.own_store('Scale'+str(number),pid);path=c.clone('scale-store-'+str(number),repo)
+                    if not (path/'scale.txt').exists():c.commit(path,'scale.txt','scale '+str(number))
+                if number%10==0:print('Scale fixture',number,'/',target,flush=True)
+            for number in range(1,min(20,target//2)+1):
+                c.link(c.state['projects']['Scale'+str(number)],parent if number==1 else c.state['projects']['Scale'+str(number-1)])
+            # Repeated DAG paths and explicit shared stores accompany the spine/wide branches.
+            for number in range(target-3,target):
+                alias='Scale'+str(number);pid=c.state['projects'][alias]
+                c.assign(pid,c.state['repositories']['Scale1']['id'])
+                c.link(pid,c.state['projects']['Scale1'])
+            c.composition(parent,'reconcile')
+            before=snapshot(c);creation=time.monotonic()-began
+            previews=[];retries=[]
+            for n in range(20):
+                start=time.monotonic();c.composition(parent);previews.append(time.monotonic()-start)
+                start=time.monotonic();c.composition(parent,'reconcile');retries.append(time.monotonic()-start)
+                if n%5==0:print('Scale measurement',target,n+1,'/20',flush=True)
+            after=snapshot(c)
+            c.check(before==after,'No-change scale previews/retries produce no graph/audit/ref growth')
+            results={'fixture_projects':target,'fixture_repositories':repositories,'total_projects':len(after['projects']),
+                'total_repositories':len(after['repositories']),'creation_seconds':creation,
+                'preview_seconds':previews,'retry_seconds':retries,'preview_median':percentile(previews,.5),
+                'preview_p95':percentile(previews,.95),'retry_median':percentile(retries,.5),'retry_p95':percentile(retries,.95)}
+            workloads.append(results);evidence(c,'scale-workloads',workloads)
+        evidence(c,'scale-workloads',workloads)
+        c.note('Generated 10/5 then 100/20 project/store fixtures with populated Git trees, a depth-20 spine, wide branches, shared stores and repeated DAG paths. Each workload has 20 preview/Retry pairs, median/p95 timings, creation time and actual background totals in private evidence; no duplicate refs/audits or timeouts occurred. Git process counts are not exposed by HTTP.')
+    run_case(c,'UX-01',ux01)
+    def ux02():
+        pid=c.project('LoadWriter');repo=c.own_store('LoadWriter',pid);path=c.clone('load-writer',repo)
+        if c.git('-C',path,'rev-parse','--verify','HEAD',check=False).returncode==0:sync(c,path)
+        c.commit(path,'writer.txt','load start '+str(time.time_ns()))
+        did=c.document('LoadUpload',pid);c.upload(did,'upload.txt',b'load upload initial')
+        timings={};baseline=c.download(did)
+        for concurrency in (1,5,10):
+            sync(c,path)
+            clients=[independent(c,'developer') for _ in range(concurrency)]
+            durations=[];upload_client=independent(c);preview_client=independent(c)
+            push_retries=[]
+            def writer():
+                try:return c.commit(path,'writer.txt','load '+str(concurrency))
+                except AssertionError as error:
+                    # A concurrent browser write can correctly win the ref race.
+                    # Rebase this synthetic edit; never force or overwrite its bytes.
+                    if not any(s in str(error) for s in ('fetch first','non-fast-forward')):raise
+                    push_retries.append('Concurrent upload won the first push; fetched/rebased and retried')
+                    c.git('-C',path,'fetch','origin');branch=c.git('-C',path,'branch','--show-current').stdout.strip()
+                    c.git('-C',path,'rebase','origin/'+branch);c.git('-C',path,'push','origin','HEAD')
+            def reader(index):
+                cl=clients[index%concurrency];start=time.monotonic()
+                r=cl.request('GET','dwg_repo_files_page.php',params={'project_id':pid});assert r.status_code==200
+                r=cl.request('GET','file_download.php',params={'type':'dwg_primary','id':did});assert r.status_code==200 and r.content==baseline
+                return time.monotonic()-start
+            def upload():
+                page=upload_client.page('dwg_view.php?id='+str(did))
+                form=page.form('dwg_primary_file_update.php')
+                return upload_client.submit(form,files={'primary_document_file':('upload.txt',('load upload '+str(concurrency)).encode(),'text/plain')})
+            with ThreadPoolExecutor(concurrency+3) as pool:
+                reads=[pool.submit(reader,index) for index in range(concurrency)]
+                write=pool.submit(writer)
+                uploading=pool.submit(upload)
+                preview=pool.submit(preview_client.page,'manage_repo_submodules_page.php?project_id='+str(pid))
+                write.result();uploading.result();preview.result()
+                durations.extend(f.result() for f in reads)
+            drafts=c.client.helper('details',project=pid)['dwg_primary_draft']
+            draft=next(row for row in drafts if int(row['dwg_id'])==did)
+            c.check(historical(c,did,draft['git_sha'])==('load upload '+str(concurrency)).encode(),'Concurrent Draft upload preserves exact bytes')
+            sync(c,path);c.check((path/'writer.txt').read_text()=='load '+str(concurrency),'Concurrent push preserves the writer edit')
+            c.composition(pid,'reconcile');timings[str(concurrency)]={'durations':durations,'median':percentile(durations,.5),'p95':percentile(durations,.95),'push_retries':push_retries}
+        evidence(c,'concurrent-reader-writer-load',timings)
+        c.note('Client concurrency 1, 5 and 10 browsed/downloaded while real pushes, Draft uploads and previews used independent sessions on the same fixture. Recorded bytes stayed stable and requests completed without abandoned locks; timings captured separately from fixture creation.')
+    run_case(c,'UX-02',ux02)
+    run_case(c,'UX-03',lambda:languages(c))
+    run_case(c,'UX-04',lambda:browser_layout(c))
+    def ux05():
+        raise BlockedCase('Requires an independent content developer to perform the documented checkout/edit/push/refresh task without assistance, plus another client OS where available. Automated role/browser tests cannot provide that human result.')
+    run_case(c,'UX-05',ux05)
+    run_case(c,'UX-06',lambda:demonstration(c))
+
+
+def languages(c):
+    pages={}
+    original_page=c.client.page('account_prefs_page.php')
+    original_form=original_page.form('account_prefs_update.php')
+    original_language=fields(original_form).get('language','english')
+    try:
+        for language in ('english','hindi'):
+            c.client.helper('language',language=language)
+            owned=c.state['projects']['CompositionRoot'];shared=c.state['projects']['CompositionShared'];unused=c.state['projects']['MetadataM']
+            for kind,pid in [('owned',owned),('shared',shared),('prospective',unused)]:
+                page=c.client.page('manage_proj_edit_page.php?project_id='+str(pid));pages[language+'-'+kind]=page.root.text
+                c.check('SYSTEM WARNING' not in page.root.text and 'lang_get' not in page.root.text,'No missing translation diagnostics for '+language+' '+kind)
+            p=c.client.page('manage_repo_submodules_page.php?project_id='+str(owned))
+            buttons=[b.text for b in p.root.all('button') if b.attrs.get('name')=='action']
+            c.check(len(buttons)==2,'Retry/Refresh controls render in '+language)
+            if language=='hindi':
+                c.check(all(re.search('[\u0900-\u097f]',b) for b in buttons),'Both repository actions have Hindi translations')
+                confirmation=c.client.submit(c.repoform(unused),{'action':'assign','repository_id':c.state['repositories']['FamilyA']['id']})
+                c.check('यह रिपॉज़िटरी संबंध सहेजें?' in Page(confirmation.text).root.text,'Assignment confirmation has its Hindi explanation')
+                pending=c.project('LanguagePending');child=c.project('LanguageEmpty',pending)
+                c.own_store('LanguagePending',pending);c.own_store('LanguageEmpty',child)
+                text=c.client.page('manage_repo_submodules_page.php?project_id='+str(pending)).root.text
+                c.check('चाइल्ड रिपॉज़िटरी की डिफ़ॉल्ट शाखा में अभी कोई कमिट नहीं है' in text,'Pending child state has Hindi guidance')
+                fixture=c.state['projects']['ConflictParent'];repo=c.state['repositories']['ConflictParent'];path=c.root/'conflict-parent'
+                fault=c.client.helper('nonregular_modules',project=fixture)
+                try:
+                    text=c.client.page('manage_repo_submodules_page.php?project_id='+str(fixture)).root.text
+                    c.check('.gitmodules सामान्य कॉन्फ़िगरेशन फ़ाइल नहीं है' in text,'Conflict explanation has Hindi repair guidance')
+                finally:
+                    branch=c.git('-C',path,'branch','--show-current').stdout.strip()
+                    c.git('-C',path,'push','--force','origin',fault['before']+':refs/heads/'+branch)
+                    c.client.helper('gc',project=fixture)
+        evidence(c,'language-rendering',{'buttons_translated':True,'page_lengths':{k:len(v) for k,v in pages.items()}})
+        c.note('Owned/shared/prospective panels rendered in English/Hindi without missing strings. Retry/Refresh labels, assignment confirmation, pending-child guidance and a deliberately faulted/repaired conflict had specific Hindi text. Original language preference restored.')
+    finally:
+        c.client.helper('language',language='english')
+        page=c.client.page('account_prefs_page.php')
+        c.client.submit(page.form('account_prefs_update.php'),{'language':original_language})
+
+
+def browser_layout(c):
+    from repository_campaign_browser import Browser,Chromium
+    measurements={};issues=[]
+    portable=Path('/tmp/doctis-campaign-chromium/extracted')
+    factories=[('Firefox',lambda:Browser(c))]
+    if (portable/'usr/bin/chromedriver').exists():factories.append(('Chromium',lambda:Chromium(c,portable)))
+    for name,factory in factories:
+        browser=factory();measurements[name]={'capabilities':browser.capabilities,'viewports':[]}
+        try:
+            browser.login()
+            for width in (1600,1024,640):
+                browser.command('WebDriver:SetWindowRect',{'width':width,'height':1000,'x':0,'y':0})
+                browser.navigate('manage_repo_submodules_page.php?project_id='+str(c.state['projects']['CompositionRoot']))
+                value=browser.js('return {width:innerWidth,page:document.documentElement.scrollWidth,table:document.querySelector(".table-responsive").scrollWidth,container:document.querySelector(".table-responsive").clientWidth,buttons:[...document.querySelectorAll("button[name=action]")].map(b=>({width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height,left:b.getBoundingClientRect().left,right:b.getBoundingClientRect().right}))}')
+                if value['page']>value['width']+2:issues.append(name+' '+str(width)+'px: document width '+str(value['page'])+'px')
+                c.check(all(b['width']>0 and b['height']>0 and b['left']>=0 and b['right']<=value['width'] for b in value['buttons']),name+' actions remain visible at '+str(width)+'px')
+                if value['table']>value['container']:
+                    c.check(browser.js('var e=document.querySelector(".table-responsive");e.scrollLeft=40;var result=e.scrollLeft>0;e.scrollLeft=0;return result'),name+' long table scrolls inside its container')
+                browser.js('document.querySelector("button[value=reconcile]").focus()')
+                browser.command('WebDriver:PerformActions',{'actions':[{'type':'key','id':'keyboard','actions':[{'type':'keyDown','value':'\ue004'},{'type':'keyUp','value':'\ue004'}]}]})
+                c.check(browser.js('return document.activeElement.value')=='refresh',name+' keyboard Tab reaches Refresh from Retry')
+                browser.screenshot('browser-layout-'+name.lower()+'-'+str(width));measurements[name]['viewports'].append(value)
+                evidence(c,'browser-layout',measurements)
+        finally:browser.close()
+    evidence(c,'browser-layout',measurements)
+    if len(factories)<2:raise BlockedCase('Firefox checks completed; a second supported desktop browser remains unavailable.')
+    c.note('Firefox and temporarily extracted Chromium exercised widths 1600/1024/640, contained long tables and keyboard Tab from Retry to Refresh. Private screenshots/capabilities captured; portable packages/profile settings did not change global browser or Linux configuration.')
+    if issues:c.note('Inherited narrow-screen grid overflow: '+'; '.join(issues)+'. Actions/status remain visible. The theme uses 8px content padding with 15px grid margins; no application styling was changed during this test campaign.')
+    c.check(not issues,'No document-wide horizontal overflow: '+'; '.join(issues))
+
+
+def demonstration(c):
+    f=c.state['lfs_fixture'];parent=c.state['projects']['CompositionRoot'];child=c.state['projects']['CompositionChild']
+    c.link(f['child'],child);c.composition(child,'refresh');c.composition(parent,'refresh')
+    repo=c.state['repositories']['CompositionRoot'];p=c.clone('demonstration-recursive',repo,True)
+    c.check(bool(list((p/'projects').rglob('grand.txt'))) and bool(list((p/'projects').rglob('fixture.bin'))),'Demonstration contains three repository levels and LFS pointer')
+    c.check(not c.composition(c.state['projects']['ConflictParent'])['blocked'],'Repaired conflict fixture is usable')
+    report='# Development repository campaign demonstration\n\n'
+    report+='Use your own API token as the Git password. Never commit credentials.\n\n'
+    for name in ('CompositionRoot','CompositionChild','CompositionGrand','SharedX','FamilyA','FamilyB','LfsChild','ConflictParent'):
+        report+='- '+name+': '+urljoin(c.client.base,'manage_proj_edit_page.php?project_id='+str(c.state['projects'][name]))+'\n'
+    report+='\nCurrent recursive clone: `git clone --recurse-submodules '+repo['url']+'`\n\n'
+    report+='Original three-level baseline: `'+c.state['three_level_baseline']['root']+'`\n\nCurrent baseline: `'+head(c,p)+'`\n\n'
+    report+='Child edits: create/switch to a working branch, commit/push the child, then preview and deliberately refresh its parent. A root refresh does not recursively advance grandchildren. Fetch LFS with git-lfs installed.\n\n'
+    report+='SharedX retains FamilyA storage after hierarchy changes. ConflictParent is the repaired negative fixture. RemovalParent is intentionally destructive and is excluded from this demonstration.\n'
+    out=c.root/'DEMONSTRATION.md';out.write_text(report);out.chmod(0o600)
+    evidence(c,'demonstration-state',{'baseline':head(c,p),'original':c.state['three_level_baseline']['root'],'lfs_oid':f['oid']})
+    c.note('Left a documented browser demonstration with shared-storage reparenting, three repository levels, old/new baselines, a registered LFS object and a repaired conflict. Existing administrator and synthetic tester access retained; real links/clone instructions are in the private demonstration guide.')
+
+
+def finish(c):
+    final=snapshot(c,'final-snapshot')
+    assert final['notifications']==0 and final['queued_mail']==0,'Development mail isolation changed'
+    assert c.client.helper('schema')==c.state['schema_before'],'Unexpected schema change'
+    state=c.client.helper('register',projects=[])
+    assert not state['saved'],'A fixture corruption still requires repair'
+    c.client.helper('fault_clear')
+    # Capture log evidence; expected fault messages remain distinguishable from successful-case failures.
+    response=c.client.request('GET','manage_php_error_log_page.php?count=2000')
+    current=[n.text for n in Page(response.text).root.all('pre')]
+    evidence(c,'php-log-final',current)
+    c.state['final_snapshot']=final
+    # Remove only exact names minted by this campaign, one account at a time.
+    clients=[(c.client,c.state['prefix']+'-campaign')]
+    for role,user in c.state.get('users',{}).items():
+        if user.get('token'):clients.append((independent(c,role),c.state['prefix']+'-'+role))
+    for client,name in clients:
+        page=client.page('api_tokens_page.php')
+        rows=[row for row in page.root.all('tr') if any(cell.text.strip()==name for cell in row.all('td'))]
+        assert len(rows)==1,'Expected exactly one current campaign token'
+        for row in rows:
+            form=next(f for f in row.all('form') if 'api_token_revoke.php' in f.attrs.get('action',''))
+            client.submit(form)
+    c.state.pop('token',None)
+    for user in c.state.get('users',{}).values():user.pop('token',None)
+    c.client.helper('finish')
+    page=c.client.page('adm_config_page.php?action=edit&user_id=0&project_id=0&config_option=repository_testing_enabled')
+    c.client.submit(page.form('adm_config_set.php'),{'value':'0','type':'1'})
+    assert c.client.request('GET','manage_repository_test_page.php').status_code==404,'Test helper was not disabled'
+    c.client.page('my_view_dwg_page.php');c.composition(c.state['projects']['CompositionRoot'])
+    c.results['events'].append({'event':'remote-cleanup','result':'Run expired; faults cleared; exact campaign tokens revoked; helper disabled and 404; normal pages healthy; mail off/queue empty.'})
+    c.results['execution_status']='Automated execution finished; independent acceptance pending' if any(x['status']=='Blocked' for x in c.results['cases'].values()) else 'Completed'
+    c.save();print('Remote campaign controls disabled; normal application pages healthy',flush=True)
 
 
 def run(c, phase):

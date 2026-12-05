@@ -143,6 +143,7 @@ class Client:
         return Page(response.text)
 
     def login(self, username=None, password=None):
+        self.__dict__.pop('restore_form',None)
         username = username or self.credentials['username']
         password = self.credentials['password'] if password is None else password
         self.request('GET', 'login_page.php')
@@ -193,17 +194,45 @@ class Campaign:
 
     def save(self):
         for p,data in [(self.results_path,self.results),(self.state_path,self.state)]:
-            p.write_text(json.dumps(data,indent=2,ensure_ascii=False));p.chmod(0o600)
+            temporary=p.with_suffix(p.suffix+'.tmp')
+            temporary.write_text(json.dumps(data,indent=2,ensure_ascii=False));temporary.chmod(0o600);temporary.replace(p)
         self.report()
 
     def report(self):
         counts = Counter(c['status'] for c in self.results['cases'].values())
         status = self.results.get('execution_status','In progress')
-        text = '# Project repository association and submodule test results\n\nDate: 29 November 2026. Status: '+status+'.\n\n'
+        text = '# Project repository association and submodule test results\n\nUpdated: '+time.strftime('%d %B %Y')+'. Status: '+status+'.\n\n'
         text += 'Campaign: [test plan](PROJECT_REPOSITORY_TEST_PLAN.md). Expected starting application commit: `1e629bda6`'
         text += '; verified remotely.\n\n' if self.results['cases']['PRE-01']['status'] == 'Pass' else '; not reverified remotely during this campaign.\n\n'
         text += 'Actual remote development results are recorded below. Private manifests,\naccount details, deployment URLs, runtime IDs and raw traces stay outside Git.\n\n'
         text += '## Progress\n\n'+', '.join(f'{k}: **{v}**' for k,v in sorted(counts.items()))+'.\n\n'
+        if counts.get('Fail') or counts.get('Blocked'):
+            text += 'Campaign acceptance remains incomplete while failed or required blocked cases\nremain. Execution results below distinguish the UI finding, independent operator\nacceptance and documented storage/LFS boundaries.\n\n'
+        deployed = self.state.get('deployed_commit')
+        runtime = self.state.get('final_snapshot',self.state.get('snapshot_before',{}))
+        if deployed:
+            text += 'Campaign support deployed at `'+deployed+'`; application PHP '+str(runtime.get('php','not recorded'))+' / '+str(runtime.get('git','Git version not recorded'))+'.\n\n'
+        workloads = self.root/'scale-workloads.json'
+        if workloads.exists():
+            text += '## Measured performance\n\nTimes are end-to-end seconds over the remote connection, with 20 samples per\noperation/workload, sample medians and nearest-rank p95 values. Fixture creation\nand transfers are excluded. Background projects/stores include the earlier\ncampaign cases.\n\n'
+            text += '| Generated projects/stores | Total projects/stores | Preview median / p95 | Retry median / p95 |\n| --- | --- | --- | --- |\n'
+            for w in json.loads(workloads.read_text()):
+                text += f'| {w["fixture_projects"]}/{w["fixture_repositories"]} | {w["total_projects"]}/{w["total_repositories"]} | {w["preview_median"]:.3f} / {w["preview_p95"]:.3f} | {w["retry_median"]:.3f} / {w["retry_p95"]:.3f} |\n'
+            text += '\nThe plan\'s provisional p95 investigation thresholds are preview 5/15 seconds\nand Retry 30/60 seconds for the smaller/larger workloads. Git process counts\nare unavailable through HTTP; complete ref/audit snapshots detect unwanted\nno-change growth. These measurements do not establish a production capacity limit.\n\n'
+        load = self.root/'concurrent-reader-writer-load.json'
+        if load.exists():
+            text += 'Concurrent browse/download timings below cover one request pair per reader,\nwhile separate sessions push, upload and preview. The small sample counts\nmake these a correctness/load smoke test rather than a capacity benchmark.\n\n'
+            text += '| Readers | Samples | Read pair median / p95 (seconds) |\n| --- | --- | --- |\n'
+            for readers,w in json.loads(load.read_text()).items():
+                text += f'| {readers} | {len(w["durations"])} | {w["median"]:.3f} / {w["p95"]:.3f} |\n'
+            text += '\n'
+        browsers = self.root/'browser-layout.json'
+        if browsers.exists():
+            versions=[]
+            for name,details in json.loads(browsers.read_text()).items():
+                caps=details['capabilities'];caps=caps.get('capabilities',caps)
+                versions.append(name+' '+caps.get('browserVersion','version not recorded'))
+            text += 'Browser checks: '+', '.join(versions)+' on Linux at widths\n1600, 1024 and 640 pixels. Table scrolling, visible controls and keyboard\nTab navigation were exercised in both. UI-01 below records the inherited\nnarrow-screen overflow. Hindi visual inspection used a temporary client font\nbecause the minimal VM lacked Devanagari glyphs; no server or OS font setting\nwas changed. Private screenshots include the client-font gap and the legible\nHindi rendering.\n\n'
         if self.results.get('local_verification'):
             local = self.results['local_verification']
             text += '## Supplemental local verification\n\n'
@@ -213,12 +242,15 @@ class Campaign:
             text += '| First working path | Passed project/store creation, child gateway push, first parent composition, recursive checkout, parent upload/download, pinned retry, explicit refresh, old-baseline checkout and no-change idempotence |\n'
             text += '| Helper HTTP guards | Four passed: anonymous denial, missing CSRF rejection, mutation outside the fixture refused, developer denied |\n'
             text += '| Driver origin guards | Passed restricted-origin recursive checkout and URL/redirect rejection; mock foreign redirects were rejected before any follow-up request |\n\n'
-            text += 'Driver defects found during rehearsal (path argument conversion, primary-download\nlink selection and local/remote report separation) were corrected before remote\nuse. No application feature defect has been established by this campaign.\n\n'
-            text += 'Private evidence includes the core logs, synthetic manifest, Git clones and\n`local-verification.json`. Local evidence remains separate from the remote cases.\n\n'
+            text += 'Harness errors were corrected and affected cases repeated. Prior attempts remain\nin private evidence; a final pass describes the corrected execution.\n\n'
+            text += 'Private evidence includes the core logs, synthetic manifest, Git clones and\n`local-verification-final.json` (earlier rehearsal results are retained). Local\nevidence remains separate from the remote cases.\n\n'
             if self.results.get('local_cleanup'):
                 text += self.results['local_cleanup']+'\n\n'
         text += '## Defects and limitations\n\n'
         text += '\n'.join('- '+d for d in self.results['defects']) if self.results['defects'] else 'No confirmed defects recorded yet.'
+        cleanup = [event['result'] for event in self.results.get('events',[]) if event.get('event')=='remote-cleanup']
+        if cleanup:
+            text += '\n\n## Final development state\n\n'+cleanup[-1]+'\n\nSynthetic demonstration fixtures remain available. Their actual links and clone\ncommands are in the private `DEMONSTRATION.md`; use a fresh personal API token.\nThe forced-deletion negative fixture is intentionally unusable and is excluded\nfrom that demonstration. No live-server request or global service-configuration\nchange was part of this campaign.'
         text += '\n\n## Case results\n\n| Case | Status | Result and evidence |\n| --- | --- | --- |\n'
         for key,c in self.results['cases'].items():
             notes = '; '.join(c['observations']) or 'Pending campaign execution.'
@@ -460,6 +492,8 @@ def main():
     parser.add_argument('--allow-host',required=True)
     parser.add_argument('--credentials',required=True)
     parser.add_argument('--evidence',required=True)
+    parser.add_argument('--repeat-case',action='append',default=[])
+    parser.add_argument('--only-case',action='append',default=[])
     parser.add_argument('phase',choices=['preflight','baseline','smoke','association','composition','versions','security','failures','integration','recovery','scale','finish'])
     args = parser.parse_args()
     campaign = Campaign(args)

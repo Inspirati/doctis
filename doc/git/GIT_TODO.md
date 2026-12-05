@@ -22,17 +22,20 @@ Status: ☐ todo · ◐ in progress · ⊘ explicitly deferred · ☑ done
 
 **Raised 2026-11-26; storage associations implemented 2026-11-28 and submodule
 automation implemented 2026-11-29. Both are deployed to remote development;
-comprehensive remote testing is planned. Recursive package export remains deferred.**
+remote testing recorded 81 passes, one minor UI failure and one pending
+independent operator acceptance case. The owner authorised live promotion
+with those two cases deferred on 6 December 2026. Recursive package export remains deferred.**
 Full proposal, migration requirements, acceptance scenarios and the related
 submodule/workspace options are recorded in
 [Project hierarchy and repository linkage](PROJECT_REPOSITORY_LINKAGE_PLAN.md).
 
-- ☐ Execute the [remote development test campaign](PROJECT_REPOSITORY_TEST_PLAN.md)
+- ◐ Complete acceptance of the [remote development test campaign](PROJECT_REPOSITORY_TEST_PLAN.md)
   for storage associations and managed submodules: actual writes/recursive
   checkouts, legacy evidence, access controls, concurrency, bounded failures,
   retention, restore and scale. The testbed is disposable and needs no
-  precautionary backup. Record deterministic server-side tests needing a
-  development-only helper separately from tests supported by existing pages.
+  precautionary backup. Execution is recorded in the
+  [test results](PROJECT_REPOSITORY_TEST_RESULTS.md); UX-04 and UX-05 remain
+  open. Deterministic server-side cases used a bounded development-only helper.
 
 - ☑ Implement persistent project-to-repository associations established when
   Git storage is first used. Adding/unlinking parents must then preserve the

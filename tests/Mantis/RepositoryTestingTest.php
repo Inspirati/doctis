@@ -7,9 +7,19 @@ class RepositoryTestingTest extends MantisCoreBase {
 	private $run;
 	private $projects = array();
 	private $enabled;
+	private $root;
+	private $saved = array();
 
 	protected function setUp(): void {
 		parent::setUp(); self::login();
+		$this->root = sys_get_temp_dir() . '/doctis-test-controls-' . bin2hex( random_bytes( 8 ) );
+		mkdir( $this->root, 0700 );
+		foreach( array( 'git_storage_root' => 'store', 'git_worktree_root' => 'work', 'git_lfs_root' => 'lfs' ) as $t_option => $t_subdir ) {
+			$this->saved[$t_option] = config_get_global( $t_option );
+			mkdir( $this->root . '/' . $t_subdir, 0700 );
+			config_set_global( $t_option, $this->root . '/' . $t_subdir );
+		}
+		repository_association_clear_cache();
 		$this->enabled = config_get_global( 'repository_testing_enabled' );
 		config_set_global( 'repository_testing_enabled', ON );
 		$this->run = repository_testing_action( 'start', array() );
@@ -24,6 +34,12 @@ class RepositoryTestingTest extends MantisCoreBase {
 		}
 		foreach( array( '.json', '.fault' ) as $t_suffix ) { @unlink( repository_testing_root() . '/' . $this->run['id'] . $t_suffix ); }
 		config_set_global( 'repository_testing_enabled', $this->enabled );
+		foreach( $this->saved as $t_option => $t_value ) { config_set_global( $t_option, $t_value ); }
+		$t_items = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $this->root, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
+		foreach( $t_items as $t_item ) {
+			$t_item->isDir() && !$t_item->isLink() ? rmdir( $t_item->getPathname() ) : unlink( $t_item->getPathname() );
+		}
+		rmdir( $this->root ); repository_association_clear_cache();
 		parent::tearDown();
 	}
 

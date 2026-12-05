@@ -1,9 +1,11 @@
 # Project hierarchy, repository associations and optional workspaces
 
-Raised: 26 November 2026. Updated: 29 November 2026.
+Raised: 26 November 2026. Updated: 6 December 2026.
 Status: **Option A and managed submodules (B2) implemented and deployed to the
-remote development instance. Comprehensive remote testing is planned;
-recursive package-export extensions remain deferred.**
+remote development instance. Remote testing recorded 81 passes, one minor UI
+failure and one pending independent operator acceptance case; see the
+[test results](PROJECT_REPOSITORY_TEST_RESULTS.md). The owner authorised live
+promotion with those two cases deferred. Recursive package-export extensions remain deferred.**
 Tracked in [GIT_TODO.md](GIT_TODO.md).
 
 This document records two related proposals: preserving a project's repository
@@ -11,7 +13,7 @@ when its organisational relationships change, and making separate repositories
 convenient to obtain together or reference as a recursive release baseline.
 The Option A implementation and rollout are described in §9, and automatic
 submodules in §10. The [remote development test plan](PROJECT_REPOSITORY_TEST_PLAN.md)
-defines the next validation campaign. Examples use generic project names
+defines the executed validation campaign. Examples use generic project names
 and illustrative repository identifiers, not deployment data.
 
 ## 1. Problem and intended separation
