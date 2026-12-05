@@ -770,11 +770,17 @@ def integration(c):
     run_case(c,'INT-05',int05)
     run_case(c,'INT-06',lambda:publish_fixture(c))
     def int07():
-        # These transport surfaces currently have no existing-file/tree registration API.
-        for endpoint in ('api/rest/documents/'+str(f['document']),'api/soap/mantisconnect.php?wsdl'):
-            headers={'Authorization':c.token()} if '/rest/' in endpoint else {}
-            r=c.client.request('GET',endpoint,headers=headers);c.check(r.status_code==200,'Supported document API discovery endpoint responds')
-        c.note('REST document metadata and SOAP WSDL respond on development. Source inspection confirms neither exposes existing-file/tree registration: REST offers document CRUD and SOAP primary upload/delete. The absent registration operation is not replaced by direct SQL.')
+        # Check response contents: the missing-SOAP-extension response also uses HTTP 200.
+        import xml.etree.ElementTree as ET
+        r=c.client.request('GET','api/rest/documents/'+str(f['document']),headers={'Authorization':c.token()})
+        c.check(r.status_code==200 and len(r.json()['documents'])==1 and int(r.json()['documents'][0]['id'])==int(f['document']),'REST returns the requested document metadata')
+        r=c.client.request('GET','api/soap/mantisconnect.php?wsdl')
+        if 'PHP SOAP extension is not enabled.' in r.text:
+            raise BlockedCase('REST document metadata works, but the server PHP SOAP extension is unavailable. SOAP transport cannot be validated; HTTP 200 alone is insufficient.')
+        c.check(r.status_code==200,'SOAP discovery HTTP status')
+        wsdl=ET.fromstring(r.content)
+        c.check(wsdl.tag=='{http://schemas.xmlsoap.org/wsdl/}definitions' and bool(wsdl.findall('.//{http://schemas.xmlsoap.org/wsdl/}operation')),'SOAP returns a WSDL definition with operations')
+        c.note('REST document metadata and a valid SOAP WSDL respond on development. Source inspection confirms neither exposes existing-file/tree registration: REST offers document CRUD and SOAP primary upload/delete. The absent registration operation is not replaced by direct SQL.')
     run_case(c,'INT-07',int07)
     def int08():
         c.check(c.client.helper('schema')==c.state['schema_before'],'All 13 relevant schema digests unchanged during feature operations')

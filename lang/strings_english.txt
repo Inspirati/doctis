@@ -113,6 +113,7 @@ $s_login_anonymously = 'Login Anonymously';
 $s_anonymous = 'Anonymous';
 $s_jump_to_bugnotes = 'Jump to Notes';
 $s_jump_to_dwgnotes = 'Jump to Notes';
+$s_dwgnote_activities_title = 'Notes / Activities (%d)';
 $s_jump_to_history = 'Jump to History';
 $s_display_history = 'Display History';
 $s_public_project_msg = 'This project is public. All users have access.';

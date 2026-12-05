@@ -112,7 +112,7 @@ $t_block_icon = $t_collapse_block ? 'fa-chevron-down' : 'fa-chevron-up';
 <div class="widget-header widget-header-small">
 	<h4 class="widget-title lighter">
 		<?php print_icon( 'fa-comments', 'ace-icon' ); ?>
-		<?php echo lang_get( 'activities_title' ) ?>
+		<?php printf( lang_get( 'dwgnote_activities_title' ), count( $t_bugnotes ) ) ?>
 	</h4>
 	<div class="widget-toolbar">
 		<a data-action="collapse" href="#">

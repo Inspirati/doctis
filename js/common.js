@@ -154,6 +154,14 @@ $(document).ready( function() {
 		}
 	});
 
+	$('a[href="#dwgnotes"]').on('click', function() {
+		var t_notes = $('#dwgnotes');
+		if( t_notes.hasClass('collapsed') ) {
+			// Expand before the browser follows the anchor; retain Ace's icon/cookie handling.
+			t_notes.widget_box('showFast');
+		}
+	});
+
 	$('#sidebar-btn.sidebar-toggle').on('click', function (event) {
 		var t_sidebar = $(this).closest('.sidebar');
 		SetCookie(config.collapse_settings_cookie, t_sidebar.attr('id'), !t_sidebar.hasClass("menu-min"));

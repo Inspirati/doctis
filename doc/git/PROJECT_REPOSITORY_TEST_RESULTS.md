@@ -1,6 +1,6 @@
 # Project repository association and submodule test results
 
-Updated: 6 December 2026. Status: Automated execution finished with a UI finding; independent acceptance pending.
+Updated: 6 December 2026. Status: Follow-up corrected SOAP discovery; UI finding and acceptance prerequisites remain open.
 
 Campaign: [test plan](PROJECT_REPOSITORY_TEST_PLAN.md). Expected starting application commit: `1e629bda6`; verified remotely.
 
@@ -9,7 +9,7 @@ account details, deployment URLs, runtime IDs and raw traces stay outside Git.
 
 ## Progress
 
-Blocked: **1**, Fail: **1**, Pass: **81**.
+Blocked: **2**, Fail: **1**, Pass: **80**.
 
 Campaign acceptance remains incomplete while failed or required blocked cases
 remain. Execution results below distinguish the UI finding, independent operator
@@ -25,6 +25,25 @@ the minor layout finding (UX-04/UI-01) and independent operator acceptance
 decision does not turn them into passes. Promotion requires green CI at the
 selected commit, a development smoke check, verified live backups and schema
 comparison, followed by live validation.
+
+## Follow-up correction — 6 December 2026
+
+INT-07 previously treated HTTP 200 from the SOAP discovery URL as successful
+WSDL discovery. A subsequent read-only inspection of both remote instances
+found the body `PHP SOAP extension is not enabled.`; it was not WSDL. The
+previous Pass was unsupported and is corrected to Blocked. REST token-based
+identity, project and issue reads succeeded on both instances. No issue was
+created during this follow-up. The discovery check now validates response
+contents and records the missing runtime extension as a prerequisite failure.
+The earlier promotion decision preceded this finding; SOAP was not established
+as operational by that campaign.
+
+The current error-log viewer reads only the configured PHP error-log file,
+up to its last 2 MiB and 2,000 entries. Both selected files currently fit those
+limits, but the development file's last-written date predates the campaign.
+An unchanged selected file is not evidence that all PHP/FPM, container, proxy
+or application-debug logs are complete or accessible. Log destination and
+writability need a separate diagnostic before making that claim.
 
 ## Measured performance
 
@@ -175,7 +194,7 @@ change was part of this campaign.
 | INT-04 | Pass | Repository browser and direct route refused treating a gitlink as a downloadable/registrable blob. Visual presentation is retained for browser evaluation. |
 | INT-05 | Pass | Current source ZIP retained the parent tree/configuration and normal files while excluding recursive child payloads; it was not presented as a complete recursive release package. |
 | INT-06 | Pass | A dedicated fixture site published approved controlled Markdown to HTML and PDF, before/after hierarchy and composition changes. Exact source bytes and page/PDF URLs remained stable; approval created no separate release record. |
-| INT-07 | Pass | REST document metadata and SOAP WSDL respond on development. Source inspection confirms neither exposes existing-file/tree registration: REST offers document CRUD and SOAP primary upload/delete. The absent registration operation is not replaced by direct SQL. |
+| INT-07 | Blocked | Corrected on 6 December: REST reads work, but the SOAP URL returns HTTP 200 with `PHP SOAP extension is not enabled.`, not WSDL. The original discovery assertion was insufficient. SOAP transport verification awaits the runtime extension. Source inspection found no existing-file/tree registration operation; no direct SQL substitute was used. |
 | INT-08 | Pass | Relevant schema definitions remained unchanged. Established pre-existing bindings survived; only deliberately verified legacy backfill changed an original mapping. No host configuration or licensing gate was introduced. |
 | REC-01 | Pass | Real client update/delete of protected Doctis refs was refused while an ordinary branch push succeeded; retained child refs were visible. |
 | REC-02 | Pass | Rewrote the child default branch to unrelated history, expired server reflogs and pruned the actual fixture store. A fresh recursive clone still recovered the old parent-retained bytes. |

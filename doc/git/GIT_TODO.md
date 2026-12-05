@@ -21,10 +21,12 @@ Status: ☐ todo · ◐ in progress · ⊘ explicitly deferred · ☑ done
 ## Project hierarchy, repository associations and workspaces — ◐ in progress
 
 **Raised 2026-11-26; storage associations implemented 2026-11-28 and submodule
-automation implemented 2026-11-29. Both are deployed to remote development;
-remote testing recorded 81 passes, one minor UI failure and one pending
-independent operator acceptance case. The owner authorised live promotion
-with those two cases deferred on 6 December 2026. Recursive package export remains deferred.**
+automation implemented 2026-11-29. Both are deployed to remote development
+and live. Remote testing currently records 80 passes, one minor UI failure and two
+blocked cases (SOAP runtime prerequisite and independent operator acceptance).
+The owner authorised live promotion with the UI and independent operator cases
+deferred on 6 December 2026; the SOAP prerequisite was identified afterwards.
+Recursive package export remains deferred.**
 Full proposal, migration requirements, acceptance scenarios and the related
 submodule/workspace options are recorded in
 [Project hierarchy and repository linkage](PROJECT_REPOSITORY_LINKAGE_PLAN.md).
@@ -34,7 +36,7 @@ submodule/workspace options are recorded in
   checkouts, legacy evidence, access controls, concurrency, bounded failures,
   retention, restore and scale. The testbed is disposable and needs no
   precautionary backup. Execution is recorded in the
-  [test results](PROJECT_REPOSITORY_TEST_RESULTS.md); UX-04 and UX-05 remain
+  [test results](PROJECT_REPOSITORY_TEST_RESULTS.md); INT-07, UX-04 and UX-05 remain
   open. Deterministic server-side cases used a bounded development-only helper.
 
 - ☑ Implement persistent project-to-repository associations established when
@@ -76,6 +78,52 @@ The earlier rejection of submodules for source-release packaging remains
 recorded in [Source repositories §1.2](SOURCE_REPOSITORIES.md). The new
 proposal considers developer workspaces and recursive release baselines;
 it does not assume the current release archive includes their contents.
+
+## Storage history and LFS follow-up — 6 December 2026
+
+- [ ] Provide a reviewed repair operation for projects whose current primary
+  versions and recorded historical commits reside in different repositories.
+  Two existing projects have this condition; their runtime IDs, filenames and
+  commit locations are retained privately. Automatic association correctly
+  refuses them because neither store contains all evidence. Preserve this
+  refusal until complete evidence can be verified; a database-only reassignment
+  does not repair historical retrieval. This is a bounded history repair,
+  distinct from the broader project-storage migration proposal above.
+  - Preview the affected documents, current/Draft/history commits and paths,
+    source stores, proposed authoritative store and required LFS payloads.
+    Rehearse the actual case on development using a coherent database/Git/LFS
+    snapshot before applying any repair to production.
+  - Copy the necessary original Git objects and ancestry into the authoritative
+    store, preserving commit SHAs and current branch trees. Retain imported
+    history under explicit history refs, separate from approval/release refs;
+    copy and hash-verify any LFS payloads those versions require. Do not merge
+    unrelated working trees or rewrite existing history to satisfy verification.
+  - Protect the operation against concurrent writes and incomplete transfers,
+    retain rollback/recovery evidence, audit the selected source/target and
+    changed refs, and make retries safe. Keep a usable state after interruption.
+  - Verify every affected recorded, Draft and historical download, existing
+    approval refs and composition pins. Only then save the reviewed association
+    through the normal verification path. A schema/database rebuild is not a
+    substitute for recovering missing Git evidence. Support execution through
+    a bounded administrator operation where console access is unavailable.
+- [ ] Add a read-only per-repository LFS inventory to the storage-management UI:
+  object count/bytes, OIDs and hashes, referenced paths and current/historical
+  reachability. Distinguish stored payloads from active documents: the inspected
+  backup included real CAD/library/PDF content plus an unreferenced small test
+  payload. `.gitattributes` can explain LFS use even when the operator did not
+  expect it. Keep deployment-specific names and the detailed inventory private.
+- [ ] Investigate conservative LFS cleanup and the identified unused test
+  payload. Absence from the current branch is insufficient grounds for
+  deletion: inspect all branches, tags, document versions/history, approval and
+  submodule-retention refs, plus transfers in progress. Preview candidates,
+  distinguish genuinely unused payloads from unresolved references, and retain
+  backups/recovery and an explicit administrative decision before removal.
+  Continue to document that Git commit retention alone does not guarantee LFS
+  release-payload retention or integrity. Existing LFS inventory is not evidence
+  that cleanup has been performed.
+
+Remote PHP-log visibility, SOAP runtime enablement and API issue-submission
+rehearsal are tracked in [INSTALL-TODO.md](../INSTALL-TODO.md#remote-diagnostics-and-api-readiness--follow-up-6-december-2026).
 
 ## Remote backup and recovery
 

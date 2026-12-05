@@ -1,5 +1,49 @@
 # Install Scripts — Headless Support Audit (`admin/tools/`)
 
+## Remote diagnostics and API readiness — follow-up, 6 December 2026
+
+These items cover working remote installations administered through Doctis.
+Deployment-specific evidence and credentials remain in private records.
+
+- [ ] Extend **Manage → System Operations → PHP Error Log** with whole-file
+  downloads, older-entry navigation and rotated-log selection. The current
+  viewer reads the last 2 MiB and displays at most 2,000 entries from the PHP
+  `error_log` file; filtering also applies only to that window. Show the active
+  limits and whether the result is truncated. Keep downloads streamed and
+  administrator-only with reauthentication; select from configured log sources.
+- [ ] Add log destination diagnostics: effective PHP logging settings, file
+  existence/readability/writability and last-written time. A CSRF-protected
+  administrator action should emit a unique harmless test message and verify
+  its appearance in the selected source. An unchanged or readable log alone
+  does not establish that new PHP errors are being captured; a development
+  instance's selected log was stale despite recent operations.
+- [ ] Offer the configured Doctis application log as a separate source when
+  enabled. Identify PHP-FPM service/worker, nginx and container/host logs as
+  separate sources with explicit availability status. Agree readable persistent
+  mounts or a supported logging service with IT for sources not available to
+  the application. Preserve useful logs across container replacement and
+  document rotation/retention; normal diagnostics should not require enabling
+  verbose SQL logging permanently.
+- [ ] Enable/install the PHP SOAP extension in the remote container runtime,
+  normally through its image build and deployment process. Verify the web/FPM
+  runtime, not just CLI PHP. Rehearse on development before production, with
+  a valid WSDL and an authenticated read operation, then repeat INT-07 in the
+  [repository test results](git/PROJECT_REPOSITORY_TEST_RESULTS.md). The endpoint
+  currently returns HTTP 200 with a missing-extension message; that is not a
+  working SOAP service. The local campaign check now validates WSDL contents.
+- [ ] Document and rehearse API-based issue submission on dedicated development
+  fixtures. REST identity/project/issue reads have passed with personal tokens;
+  an actual issue-create round trip remains to be demonstrated. Cover project
+  and category discovery, required request fields, account/project permissions,
+  returned issue retrieval, notification control and fixture cleanup. Document
+  per-instance token creation/revocation and the raw-token REST `Authorization`
+  header; SOAP accepts username plus token in its `password` argument once its
+  runtime prerequisite is met. Follow
+  [Testing](TESTING.md) and the existing [API reference](api/REST-AND-SOAP-API.md).
+
+Storage-history repair and LFS inventory/cleanup are tracked in
+[GIT_TODO.md](git/GIT_TODO.md#storage-history-and-lfs-follow-up--6-december-2026).
+
 ## Design intent
 
 The scripts are structured as independent modules that can be run at any layer

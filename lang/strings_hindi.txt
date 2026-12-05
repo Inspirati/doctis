@@ -1317,6 +1317,7 @@ $s_all_licenses = 'सभी लाइसेंस';
 $s_move_dwgs = 'दस्तावेज़ स्थानांतरित करें';
 $s_print_dwg_page_link = 'विवरण छापें';
 $s_jump_to_dwgnotes = 'टिप्पणी पर जाएं';
+$s_dwgnote_activities_title = 'टिप्पणियाँ / गतिविधियाँ (%d)';
 $s_copy_categories_exclude_inherited = 'विरासत में मिली श्रेणियाँ शामिल न करें';
 $s_copy_licenses_from = 'यहाँ से लाइसेंस की प्रतिलिपि बनाएँ';
 $s_copy_licenses_to = 'यहाँ लाइसेंस की प्रतिलिपि बनाएँ';
