@@ -1309,6 +1309,8 @@ $t_block_icon = $t_collapse_block ? 'fa-chevron-down' : 'fa-chevron-up';
 </div>
 </div>
 
+<?php include( $t_mantis_dir . 'dwg_view_readme_inc.php' ); ?>
+
 <?php endif; # dwg_primary_document_threshold ?>
 
 <?php

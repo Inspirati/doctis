@@ -18,6 +18,24 @@ document number, URL, and Doctis identity are settled.
 
 Status: ☐ todo · ◐ in progress · ⊘ explicitly deferred · ☑ done
 
+## Repository file previews — 7 December 2026
+
+- ☑ Render the root `README.md` on a source-tree document's view page, using
+  its On Record commit and registered subtree root. Reuse the installed
+  Parsedown library, with safe HTML handling, ordinary primary-content access
+  and a bounded text preview. No README means no additional panel.
+- ☐ Extend the project-scoped repository browser with individual file previews
+  so developers can read files without downloading them. Reuse the repository
+  Markdown renderer; offer rendered/source views for Markdown and escaped plain
+  text for source code. Preserve project access, literal paths, immutable
+  revisions, size limits and safe handling of binary files, symlinks and LFS
+  pointers. Keep previews independent of administrative Git Store access.
+- ☐ Add authenticated repository image delivery and resolve embedded images
+  against the displayed commit, including LFS payloads where available. Until
+  then README previews show image alternative text. Relative file links use
+  the existing browser/download routes and require repository browsing rights;
+  external HTTP(S), email and heading links are supported independently.
+
 ## Project hierarchy, repository associations and workspaces — ◐ in progress
 
 **Raised 2026-11-26; storage associations implemented 2026-11-28 and submodule

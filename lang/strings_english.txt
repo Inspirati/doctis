@@ -3136,3 +3136,9 @@ $s_repository_submodules_reason_managed_path_changed = 'A managed checkout path 
 $s_repository_submodules_reason_submodule_path_collision = 'The proposed checkout path overlaps existing content or another submodule. Move that material before retrying.';
 $s_repository_submodules_reason_submodule_name_collision = 'A manual entry uses a reserved Doctis submodule name. Rename the manual entry before retrying.';
 $s_repository_submodules_reason_stale_parent = 'The parent changed after review. Reload this page and review the new composition.';
+
+# Source repository README preview
+$s_repository_readme_revision = 'README from On Record commit %s.';
+$s_repository_readme_unavailable = 'The README is not available for preview at this recorded revision.';
+$s_repository_readme_too_large = 'The README exceeds the 256 KiB preview limit. Use the repository browser to download it.';
+$s_repository_readme_binary = 'The README is not a UTF-8 text file and cannot be previewed.';

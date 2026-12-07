@@ -29,6 +29,21 @@ and `{project}.owner_id` and `classification`.
 
 ## 1. The idea
 
+Source-tree document views also display the root `README.md` when it exists.
+The preview uses the **On Record commit**, including for frozen releases, and
+the registered subtree root where applicable. `README.md` is preferred, with
+case variants accepted. It is rendered with the installed Parsedown library,
+independently of the text-formatting plugin's Markdown preference, and is
+visible to users allowed to read the document's primary content.
+
+The preview supports headings, lists, tables, fenced code and safe links.
+Relative file links retain the displayed commit and use the existing repository
+download/browser routes, subject to repository browsing access. Images currently
+appear as alternative text; general file previews and authenticated image
+delivery are tracked in [GIT_TODO.md](GIT_TODO.md). Raw HTML is escaped. Only
+regular UTF-8 text READMEs up to 256 KiB are previewed; symlinks and LFS pointers
+are not followed. Viewing the README changes no document version or Git ref.
+
 Host selected software source-code projects in Doctis git repositories instead
 of GitHub. The projects in question use "little more than the git backend
 engine itself" — no pull requests, no GitHub Actions, no GitHub issues.

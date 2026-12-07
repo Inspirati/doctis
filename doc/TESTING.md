@@ -62,6 +62,19 @@ Viewing or cloning must not create associations. Existing-data rollout is in
 The code reuses the existing association/config tables; no schema rebuild or
 incremental DDL script is needed.
 
+For source-document README previews, run `RepositoryPreviewTest`. Its temporary
+Git fixtures cover recorded commits versus HEAD, subtree roots, case variants,
+missing files, size/encoding limits, symlinks, LFS pointers, Markdown formatting,
+heading anchors, unsafe HTML/URLs and permission-aware relative links. Check the
+actual document page as a reporter, developer, viewer below the primary-content
+threshold and a non-member of a private project. Ordinary file records and source
+trees without a README must remain unchanged. Viewing must preserve registered
+versions and Git refs and queue no email.
+
+Verified on PHP 8.4, 7 December 2026: **6 tests / 116 assertions**, **20 HTTP
+checks**, and Hindi UI rendering in a separate disposable database and Git store.
+These checks did not deploy code or modify operational VM/remote data.
+
 Verified on PHP 8.4, 28 November 2026: **550 core tests / 2,104 assertions**, with
 one existing skip. This includes 16 association cases; Git mapping passed
 **231 checks** and Git mechanics **20 checks** (the latter with its fixture

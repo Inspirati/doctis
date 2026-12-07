@@ -2602,3 +2602,9 @@ $s_repository_submodules_reason_managed_path_changed = 'प्रबंधित
 $s_repository_submodules_reason_submodule_path_collision = 'प्रस्तावित चेकआउट पथ मौजूदा सामग्री या अन्य सबमॉड्यूल से टकराता है। पुनः प्रयास से पहले उस सामग्री को स्थानांतरित करें।';
 $s_repository_submodules_reason_submodule_name_collision = 'मैनुअल प्रविष्टि में आरक्षित Doctis सबमॉड्यूल नाम है। पुनः प्रयास से पहले मैनुअल प्रविष्टि का नाम बदलें।';
 $s_repository_submodules_reason_stale_parent = 'समीक्षा के बाद पैरेंट बदल गया। यह पृष्ठ पुनः लोड करें और नई संरचना की समीक्षा करें।';
+
+# Source repository README preview
+$s_repository_readme_revision = 'रिकॉर्ड पर दर्ज कमिट %s की README।';
+$s_repository_readme_unavailable = 'इस दर्ज संस्करण की README पूर्वावलोकन के लिए उपलब्ध नहीं है।';
+$s_repository_readme_too_large = 'README पूर्वावलोकन की 256 KiB सीमा से बड़ी है। इसे डाउनलोड करने के लिए रिपॉज़िटरी ब्राउज़र का उपयोग करें।';
+$s_repository_readme_binary = 'README UTF-8 टेक्स्ट फ़ाइल नहीं है और इसका पूर्वावलोकन नहीं किया जा सकता।';

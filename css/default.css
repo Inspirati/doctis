@@ -101,6 +101,27 @@ tr.bugnote .bugnote-note { background-color: #e8e8e8; color: #000000; width: 75%
 	white-space: pre-wrap;
 }
 
+.repository-markdown {
+	overflow-wrap: anywhere;
+	overflow-x: auto;
+}
+
+.repository-markdown pre {
+	white-space: pre;
+	overflow-x: auto;
+}
+
+.repository-markdown table {
+	margin-bottom: 1em;
+	border-collapse: collapse;
+}
+
+.repository-markdown th,
+.repository-markdown td {
+	padding: 6px 12px;
+	border: 1px solid #ddd;
+}
+
 #dates label[for=start_date], #dates > label[for=end_date] {
 	float: left;
 	width: 3em;
