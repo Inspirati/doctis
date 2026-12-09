@@ -9,7 +9,7 @@
 	td.category label,
 	th.category label {
 		background-color: #2f333d !important;
-		color: #d7dae0;
+		color: #d7dae0 !important;
 	}
 
 	.org-chart .org-card {
