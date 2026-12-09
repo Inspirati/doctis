@@ -1,5 +1,23 @@
 # cactus-dark-theme
 
+## Enabling the bundled theme in Doctis
+
+Set the following in the individual server's `config/config_inc.php`:
+
+```php
+$g_css_include_file = 'dark.css';
+```
+
+The Doctis stylesheet loads the normal application styles followed by this
+theme's overrides. No theme-manager plugin is required for this fixed server
+selection. Remove the override or select `default.css` to restore the light
+appearance. The `active_theme` setting does not currently select a stylesheet.
+
+This inherited theme does not cover every Doctis-specific component; some
+panels and status colours may retain their light styling.
+
+## Original theme documentation
+
 This is a theme for MantisBT 2.x branch. It allows a change to the visual style of the Mantis BT without overriding or changing any files of the Mantis BT installation\*
 
 cactus dark theme does not require any additional javascript to override the default MantisBT theme.
