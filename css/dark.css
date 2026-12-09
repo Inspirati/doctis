@@ -1,3 +1,23 @@
 /* Keep Doctis layout utilities, then apply the bundled Cactus dark colours. */
 @import url("default.css");
 @import url("themes/CactusDarkTheme/default.css");
+
+/* The chart sets a white card background in its own page stylesheet. */
+@media screen {
+	td.category,
+	th.category,
+	td.category label,
+	th.category label {
+		background-color: #2f333d !important;
+		color: #d7dae0;
+	}
+
+	.org-chart .org-card {
+		background: #2f333d;
+		color: #d7dae0;
+	}
+
+	.org-chart .org-meta {
+		color: #abbac3;
+	}
+}
