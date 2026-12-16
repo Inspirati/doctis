@@ -16,7 +16,12 @@ access_ensure_global_level( ADMINISTRATOR );
 auth_reauthenticate();
 header( 'Cache-Control: no-store' );
 
-$t_config = teams_pilot_load_environment();
+$t_environment = teams_pilot_load_environment();
+$t_ids = array_replace(
+	array_intersect_key( $t_environment, TEAMS_PILOT_ID_LABELS ),
+	session_get( 'teams_pilot_ids', array() )
+);
+$t_https = http_is_protocol_https();
 $t_tests = array(
 	'connection' => 'Test Entra connection',
 	'calendar' => 'Test calendar access',
@@ -29,11 +34,19 @@ if( $_SERVER['REQUEST_METHOD'] === 'POST' ) {
 	}
 	form_security_purge( 'manage_teams_pilot' );
 	$t_test = $_POST['pilot_test'] ?? '';
-	if( is_string( $t_test ) && isset( $t_tests[$t_test] ) ) {
+	if( $t_test === 'reset' ) {
+		session_delete( 'teams_pilot_ids' );
+	} else if( is_string( $t_test ) && isset( $t_tests[$t_test] ) ) {
+		$t_config = teams_pilot_config_from_form( $_POST, $t_environment );
+		session_set( 'teams_pilot_ids', array_intersect_key( $t_config, TEAMS_PILOT_ID_LABELS ) );
+		$t_posted_secret = $_POST['CLIENT_SECRET'] ?? '';
+		$t_lines = !$t_https && is_string( $t_posted_secret ) && $t_posted_secret !== ''
+			? array( 'Open Doctis over HTTPS to submit a client secret. This test did not contact Microsoft.' )
+			: teams_pilot_run( $t_test, $t_config, 'teams_pilot_http' );
 		array_unshift( $t_runs, array(
 			'time' => gmdate( 'Y-m-d H:i:s' ) . ' UTC',
 			'test' => $t_tests[$t_test],
-			'lines' => teams_pilot_run( $t_test, $t_config, 'teams_pilot_http' ),
+			'lines' => $t_lines,
 		) );
 		session_set( 'teams_pilot_runs', array_slice( $t_runs, 0, 10 ) );
 	}
@@ -62,12 +75,36 @@ print_manage_menu( 'manage_teams_pilot_page.php' );
 				</ul>
 				<form method="post" action="manage_teams_pilot_page.php">
 					<?php echo form_security_field( 'manage_teams_pilot' ); ?>
+					<fieldset>
+						<legend>Pilot settings</legend>
+						<p>Enter the pilot values from IT. The connection test needs only the tenant ID, client ID and secret. The calendar and event tests also need both organiser IDs.</p>
+						<?php foreach( TEAMS_PILOT_ID_LABELS as $t_name => $t_label ) { ?>
+							<div class="form-group">
+								<label for="teams-pilot-<?php echo htmlspecialchars( $t_name ); ?>"><?php echo htmlspecialchars( $t_label ); ?></label>
+								<input type="text" class="form-control" id="teams-pilot-<?php echo htmlspecialchars( $t_name ); ?>"
+									name="<?php echo htmlspecialchars( $t_name ); ?>" value="<?php echo htmlspecialchars( $t_ids[$t_name], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ); ?>"
+									maxlength="100" autocomplete="off" spellcheck="false">
+							</div>
+						<?php } ?>
+						<div class="form-group">
+							<label for="teams-pilot-client-secret">Pilot client secret value</label>
+							<input type="password" class="form-control" id="teams-pilot-client-secret" name="CLIENT_SECRET"
+								autocomplete="new-password" aria-describedby="teams-pilot-secret-help"<?php echo $t_https ? '' : ' disabled'; ?>>
+							<p class="help-block" id="teams-pilot-secret-help">
+								<?php if( !$t_https ) { ?>
+									Open the page over HTTPS to enter a client secret.
+								<?php } ?>
+								Doctis remembers the IDs for this session. Enter the secret again for each test, or leave it blank to use an enabled server credential with its original IDs.
+							</p>
+						</div>
+					</fieldset>
 					<?php foreach( $t_tests as $t_value => $t_label ) { ?>
 						<button type="submit" name="pilot_test" value="<?php echo htmlspecialchars( $t_value ); ?>"
 							class="btn btn-sm <?php echo $t_value === 'transaction' ? 'btn-warning' : 'btn-primary'; ?>">
 							<?php echo htmlspecialchars( $t_label ); ?>
 						</button>
 					<?php } ?>
+					<button type="submit" name="pilot_test" value="reset" class="btn btn-sm btn-default">Reset settings</button>
 				</form>
 			</div>
 		</div>
@@ -151,14 +188,16 @@ Grant-CsApplicationAccessPolicy -PolicyName "DoctisTeamsPilot" -Identity &lt;app
 							<a href="https://learn.microsoft.com/en-us/microsoftteams/meeting-transcript-api-access">Transcript API settings</a></p>
 					</li>
 					<li>
-						<p><strong>Doctis server administrator.</strong> Inject the settings below into the PHP-FPM
-							worker environment or the PHP web service environment on the pilot deployment. If FPM
-							clears the inherited environment, pass these variables explicitly in the pool or
-							container configuration. Reload the affected service. Enable PHP cURL and allow
+						<p><strong>Doctis server administrator.</strong> Verify PHP cURL is available and allow
 							outbound HTTPS on port 443 to <code>login.microsoftonline.com</code> and
 							<code>graph.microsoft.com</code>. Verify DNS, proxy rules and trusted CA certificates.</p>
+						<p>PHP cURL is <?php echo function_exists( 'curl_init' ) ? 'available' : 'unavailable'; ?> in this web runtime.
+							The pilot owner can enter the settings on this page over HTTPS. Use the optional
+							server settings below if the pilot owner should run tests without handling the secret.</p>
 
-						<div class="table-responsive">
+						<details>
+							<summary>Optional server settings</summary>
+							<div class="table-responsive">
 							<table class="table table-bordered table-condensed">
 								<thead>
 									<tr><th scope="col">Environment variable</th><th scope="col">Required value</th><th scope="col">Web runtime status</th></tr>
@@ -173,7 +212,7 @@ Grant-CsApplicationAccessPolicy -PolicyName "DoctisTeamsPilot" -Identity &lt;app
 										'ORGANISER_ID' => 'Approved organiser Entra user object ID',
 										'EXCLUDED_ORGANISER_ID' => 'Excluded organiser Entra user object ID',
 									);
-									$t_status = teams_pilot_configuration_status( $t_config );
+									$t_status = teams_pilot_configuration_status( $t_environment );
 									foreach( $t_settings as $t_name => $t_description ) { ?>
 										<tr>
 											<th scope="row"><code>DOCTIS_TEAMS_PILOT_<?php echo htmlspecialchars( $t_name ); ?></code></th>
@@ -181,11 +220,10 @@ Grant-CsApplicationAccessPolicy -PolicyName "DoctisTeamsPilot" -Identity &lt;app
 											<td><?php echo htmlspecialchars( $t_status[$t_name] ); ?></td>
 										</tr>
 									<?php } ?>
-									<tr><th scope="row">PHP cURL</th><td>Enabled in the web runtime</td>
-										<td><?php echo function_exists( 'curl_init' ) ? 'Available' : 'Unavailable'; ?></td></tr>
 								</tbody>
 							</table>
-						</div>
+							</div>
+						</details>
 					</li>
 					<li><p><strong>Pilot owner.</strong> Run the tests in order and record the results in the private ticket.
 						A passing event test covers initial calendar creation and cleanup. Complete the separate

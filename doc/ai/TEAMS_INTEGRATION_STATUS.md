@@ -5,14 +5,14 @@
 The [proposal](TEAMS_INTEGRATION_PROPOSAL.md) defines the scope. This tracker
 uses its five stages and [acceptance test numbers](TEAMS_INTEGRATION_PROPOSAL.md#9-acceptance-tests).
 Administrators can open **Manage → Teams Pilot** for the IT setup instructions,
-runtime configuration status and the first three pilot tests. These check Entra
+editable pilot settings and the first three pilot tests. These check Entra
 sign-in, approved and excluded calendar access, and creation and removal of a
 synthetic Teams event without attendees. The page shows the latest ten runs
 in the administrator's session with HTTP status, timings and service error
 codes or request IDs when available. Tenant verification is pending.
 
 **Next actions** — Open a private pilot change request using the checklist
-below, configure the pilot deployment and run the Manage tests. The
+below, enter the pilot settings in Doctis and run the Manage tests. The
 attendee meeting, Teams lookup and transcript retrieval in 1E are separate
 checks and remain pending. Wait for a successful tenant transcript retrieval
 before building the calendar workflow. Estimate delivery after the pilot.
@@ -110,9 +110,13 @@ Keep production access, recording and AI processing disabled for this pilot.
   Verify DNS, time synchronisation, proxy and TLS trust. Confirm equivalent
   endpoints and API availability first for other clouds. Polling needs no
   inbound webhook.
-- [ ] Inject the six `DOCTIS_TEAMS_PILOT_*` settings listed on **Manage →
-  Teams Pilot** into the PHP web runtime. Verify the runtime status in the
-  page, then run connection and calendar access first. The write test uses
+- [ ] **Pilot owner** opens **Manage → Teams Pilot** over HTTPS and enters
+  the tenant ID, client ID, approved and excluded organiser object IDs and
+  pilot client secret value. Doctis keeps the IDs for the administrator's
+  session. Enter the secret for each manual test. DevOps can instead supply the
+  optional `DOCTIS_TEAMS_PILOT_*` settings in the PHP web runtime. A blank
+  secret uses the enabled server credential only with the original server IDs.
+  Run connection and calendar access first. The write test uses
   only the approved organiser and checks for excluded calendar denial
   before writing. If cleanup is uncertain, use the logged synthetic subject
   to find and remove the calendar entry before rerunning.

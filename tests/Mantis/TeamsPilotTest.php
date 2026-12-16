@@ -37,6 +37,42 @@ class TeamsPilotTest extends TestCase {
 		return $t_log;
 	}
 
+	public function testManualSettingsWorkWithoutEnabledServerConfiguration(): void {
+		$t_environment = array_fill_keys( array_keys( self::CONFIG ), '' );
+		$t_post = self::CONFIG;
+		unset( $t_post['ENABLED'] );
+		$t_post['TENANT_ID'] = ' ' . $t_post['TENANT_ID'] . ' ';
+		$t_config = teams_pilot_config_from_form( $t_post, $t_environment );
+		$this->assertEquals( self::CONFIG, $t_config );
+
+		$t_requests = array();
+		$t_log = $this->runProbe( 'connection', array(
+			array( 'status' => 200, 'json' => array( 'access_token' => 'sensitive.token' ) ),
+		), $t_requests, $t_config );
+		$this->assertStringContainsString( 'Entra sign-in passed', $t_log );
+		$this->assertStringNotContainsString( self::CONFIG['CLIENT_SECRET'], $t_log );
+	}
+
+	public function testServerSecretRequiresEnabledExactSettings(): void {
+		$t_post = array_intersect_key( self::CONFIG, TEAMS_PILOT_ID_LABELS );
+		$t_config = teams_pilot_config_from_form( $t_post, self::CONFIG );
+		$this->assertEquals( self::CONFIG, $t_config );
+
+		$t_environment = self::CONFIG;
+		$t_environment['ENABLED'] = '0';
+		$t_config = teams_pilot_config_from_form( $t_post, $t_environment );
+		$this->assertSame( '', $t_config['CLIENT_SECRET'] );
+
+		foreach( array_keys( TEAMS_PILOT_ID_LABELS ) as $t_field ) {
+			$t_override = array_replace( $t_post, array( $t_field => '10000000-0000-0000-0000-000000000005' ) );
+			$t_config = teams_pilot_config_from_form( $t_override, self::CONFIG );
+			$this->assertSame( '', $t_config['CLIENT_SECRET'] );
+		}
+		$t_post['CLIENT_SECRET'] = 'manual-override';
+		$t_config = teams_pilot_config_from_form( $t_post, self::CONFIG );
+		$this->assertSame( 'manual-override', $t_config['CLIENT_SECRET'] );
+	}
+
 	public function testConnectionUsesClientCredentialsAndKeepsTokenOutOfLog(): void {
 		$t_requests = array();
 		$t_log = $this->runProbe( 'connection', array(

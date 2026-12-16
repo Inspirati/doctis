@@ -1,6 +1,13 @@
 <?php
 # Doctis — Microsoft Graph diagnostics for the single-tenant Teams pilot.
 
+const TEAMS_PILOT_ID_LABELS = array(
+	'TENANT_ID' => 'Directory (tenant) ID',
+	'CLIENT_ID' => 'Application (client) ID',
+	'ORGANISER_ID' => 'Approved organiser user object ID',
+	'EXCLUDED_ORGANISER_ID' => 'Excluded organiser user object ID',
+);
+
 function teams_pilot_is_guid( $p_value ): bool {
 	return is_string( $p_value ) &&
 		preg_match( '/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i', $p_value ) === 1;
@@ -8,9 +15,32 @@ function teams_pilot_is_guid( $p_value ): bool {
 
 function teams_pilot_load_environment(): array {
 	$t_config = array();
-	foreach( array( 'ENABLED', 'TENANT_ID', 'CLIENT_ID', 'CLIENT_SECRET', 'ORGANISER_ID', 'EXCLUDED_ORGANISER_ID' ) as $t_name ) {
+	foreach( array_merge( array_keys( TEAMS_PILOT_ID_LABELS ), array( 'ENABLED', 'CLIENT_SECRET' ) ) as $t_name ) {
 		$t_config[$t_name] = (string)getenv( 'DOCTIS_TEAMS_PILOT_' . $t_name );
 	}
+
+	return $t_config;
+}
+
+/**
+ * Manual tests use the submitted IDs and secret. A server-supplied secret
+ * can only be used with the full server-supplied set of IDs.
+ */
+function teams_pilot_config_from_form( array $p_post, array $p_environment ): array {
+	$t_config = array();
+	$t_matches_environment = true;
+	foreach( array_keys( TEAMS_PILOT_ID_LABELS ) as $t_name ) {
+		$t_value = $p_post[$t_name] ?? '';
+		$t_config[$t_name] = is_string( $t_value ) ? substr( trim( $t_value ), 0, 100 ) : '';
+		$t_matches_environment = $t_matches_environment && strcasecmp( $t_config[$t_name], $p_environment[$t_name] ) === 0;
+	}
+	$t_secret = $p_post['CLIENT_SECRET'] ?? '';
+	$t_config['CLIENT_SECRET'] = is_string( $t_secret ) ? $t_secret : '';
+	if( trim( $t_config['CLIENT_SECRET'] ) === '' && $t_matches_environment && $p_environment['ENABLED'] === '1' ) {
+		$t_config['CLIENT_SECRET'] = $p_environment['CLIENT_SECRET'];
+	}
+	# An authenticated form submission is the opt-in for manual tests.
+	$t_config['ENABLED'] = '1';
 
 	return $t_config;
 }
@@ -20,7 +50,7 @@ function teams_pilot_configuration_status( array $p_config ): array {
 		'ENABLED' => $p_config['ENABLED'] === '1' ? 'Enabled' : 'Disabled (set to 1 to enable)',
 		'CLIENT_SECRET' => trim( $p_config['CLIENT_SECRET'] ) !== '' ? 'Present' : 'Missing',
 	);
-	foreach( array( 'TENANT_ID', 'CLIENT_ID', 'ORGANISER_ID', 'EXCLUDED_ORGANISER_ID' ) as $t_name ) {
+	foreach( array_keys( TEAMS_PILOT_ID_LABELS ) as $t_name ) {
 		$t_status[$t_name] = 'Missing';
 		if( $p_config[$t_name] !== '' ) {
 			$t_status[$t_name] = teams_pilot_is_guid( $p_config[$t_name] ) ? 'Valid GUID format' : 'Invalid GUID format';
@@ -155,14 +185,14 @@ function teams_pilot_run( string $p_test, array $p_config, callable $p_http ): a
 	}
 	foreach( $t_required as $t_name ) {
 		if( $t_status[$t_name] !== 'Valid GUID format' ) {
-			$t_log[] = 'DOCTIS_TEAMS_PILOT_' . $t_name . ' — ' . $t_status[$t_name];
+			$t_log[] = TEAMS_PILOT_ID_LABELS[$t_name] . ' — ' . $t_status[$t_name];
 		}
 	}
 	if( $t_status['CLIENT_SECRET'] !== 'Present' ) {
-		$t_log[] = 'DOCTIS_TEAMS_PILOT_CLIENT_SECRET — Missing';
+		$t_log[] = 'Pilot client secret missing. Enter the secret value or use the matching enabled server settings.';
 	}
 	if( $t_log ) {
-		$t_log[] = 'Correct the runtime settings and rerun the test.';
+		$t_log[] = 'Correct the pilot settings and rerun the test.';
 		return $t_log;
 	}
 
