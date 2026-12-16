@@ -6,6 +6,8 @@
 administrators, and the Doctis development team.
 **Purpose:** Obtain IT's requirements, permissions and pilot environment for
 an integrated meeting workflow, then implement and validate it in Doctis.
+[Implementation roadmap and IT checklist](TEAMS_INTEGRATION_STATUS.md)
+
 
 ## Why this feature matters
 
